@@ -28,7 +28,9 @@ export function loadDemoConfig({ envPath, envText, env = process.env } = {}) {
     .split(/\r?\n/)
     .filter((line) => !/^\s*AI_[A-Z_]+\s*=/.test(line))
     .join('\n');
-  return loadConfig({ envText: withoutAi, env: { ...env, AI_API_KEY: undefined, AI_PROVIDER: undefined, AI_BASE_URL: undefined, AI_MODEL: undefined } });
+  // Demo changes always go straight live: review mode is never used in demo.
+  // The scripted demo AI has nothing to repair with, so automatic repair is off too.
+  return loadConfig({ envText: withoutAi.replace(/^\s*(REVIEW_MODE|AUTO_REPAIR)\s*=.*$/gm, ''), env: { ...env, REVIEW_MODE: 'off', AUTO_REPAIR: 'off', AI_API_KEY: undefined, AI_PROVIDER: undefined, AI_BASE_URL: undefined, AI_MODEL: undefined } });
 }
 
 /**

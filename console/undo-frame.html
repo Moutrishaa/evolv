@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Undo or redo</title>
+  <link rel="stylesheet" href="/undo-frame.css">
+</head>
+<body>
+  <main id="uf-main">
+    <p id="uf-login" hidden>Sign in to the Evolv recovery console to use Undo and Redo. In the Evolv folder, run <code>npm run console</code> once, then open your app at its <code>127.0.0.1</code> address.</p>
+    <div id="uf-actions">
+      <button type="button" id="uf-undo" hidden disabled>Undo this change</button>
+      <button type="button" id="uf-redo" hidden disabled>Redo</button>
+    </div>
+    <p id="uf-message" role="status" hidden></p>
+  </main>
+  <script src="/undo-frame.js"></script>
+</body>
+</html>

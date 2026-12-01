@@ -24,8 +24,8 @@ A user types a request in a chat box. An AI (Claude) edits the app's own source 
 - Persistent `data/` folder that survives code changes.
 
 **Cut from the MVP (build later)**
-- Review mode (approve before promote).
-- The automatic repair attempt after a failed verification.
+- ~~Review mode (approve before promote).~~ Built after B4: see section 17.
+- ~~The automatic repair attempt after a failed verification.~~ Built after section 20: see section 21.
 - Follow-up context (last 5 summaries sent to the agent).
 - ~~The OpenAI-compatible adapter (Groq, Gemini, local models).~~ Built after B3: see section 16. Gemini's compatibility endpoint is untested.
 - The accessibility pass.
@@ -92,7 +92,7 @@ evolv/
    The result is a pass or a failure with a plain-language reason, the per-check results, and the app's own output (colour codes and control characters removed, real paths replaced, capped at about 4,000 characters).
 5. **Promote:** commit as a new version, swap the live app, tell the browser to reload. Precisely: refuse, touching nothing, if the live files were edited outside Evolv or the live version moved on since staging; commit in the workspace; stop the live app; fast-forward `app/` to the commit; start it; wait for /health. `data/` is never touched. Once promotion begins it cannot be cancelled (`too_late`). If the new version does not become healthy, it is rolled back automatically (see M-R3).
 
-Any failure or cancel discards the workspace. The live app is untouched. No repair attempt in the MVP.
+Any failure or cancel discards the workspace. The live app is untouched. (Section 21 adds one automatic repair attempt after a failed verification, before the change is discarded.)
 
 ## 6. Requirements (all required for the MVP)
 
@@ -170,13 +170,13 @@ System prompt must say: edit only what the request needs; the app contract (belo
 - SEC-10 Validate and size-limit all inputs.
 - SEC-11 The API key comes only from `.env`. Never logged, never sent to the browser, never in the agent's context. It is sent only to the configured AI address (see section 16 for how that address is constrained).
 - Accepted risk: the sandbox does not block outbound network access. Node's `--allow-net` is all-or-nothing and is required for the app to listen on its port. Document it.
-- Accepted MVP risk: app code can still submit and cancel change requests. Any page or server code in the app can call the app-origin submit and cancel routes, because the chat widget is itself app code. It cannot undo, restore or reset, and is limited by the single-change-at-a-time rule, TOKEN_BUDGET and CHANGE_TOKEN_LIMIT. Review mode (approve before promote), currently cut, is the real mitigation. A per-origin submit rate limit may be added later.
+- Accepted MVP risk: app code can still submit and cancel change requests. Any page or server code in the app can call the app-origin submit and cancel routes, because the chat widget is itself app code. It cannot undo, restore or reset, and is limited by the single-change-at-a-time rule, TOKEN_BUDGET and CHANGE_TOKEN_LIMIT. Review mode (section 17, approve before promote) is the real mitigation: the AI-written app cannot accept its own change. A per-origin submit rate limit may be added later.
 - Environment note (Windows): libuv copies 11 OS variables into every child process. The app is given them as empty strings, except `SYSTEMROOT`, which Node needs on Windows. No key or user value reaches the app.
 
 ## 10. API (JSON)
 
 **App origin, port 3000, under `/_evolv/api`. App pages may use only these three:**
-POST /changes, GET /changes/:id/events (SSE: accepted, staged, step, tool, waiting, verify, promoting, done, failed), POST /changes/:id/cancel.
+POST /changes, GET /changes/:id/events (SSE: accepted, staged, step, tool, waiting, verify, repair, promoting, done, failed), POST /changes/:id/cancel.
 Writes need the exact app Origin. `:id` must be a 22 to 64 character random id.
 
 - `POST /changes` takes `Content-Type: application/json` and `{"request": "..."}` (1 to 4,000 characters, bodies over 16 KB refused). It answers `202 {"id"}` after admission checks (validation, one change at a time, budget, usable ledger, API key) and before any staging or AI call. The first event (`accepted`) exists before the id is returned, so a client can subscribe immediately.
@@ -203,6 +203,9 @@ AGENT_MAX_STEPS=40
 VERIFY_TIMEOUT_MS=8000
 PORT=3000
 CONSOLE_PORT=3002
+REVIEW_MODE=on
+AUTO_REPAIR=on
+PREVIEW_PORT=3003
 ```
 
 `CONSOLE_PORT` defaults to `PORT+2`. It must differ from `PORT` and from the app port (`PORT+1`).
@@ -261,3 +264,112 @@ CONSOLE_PORT=3002
 **Errors, all `provider_error`.** 401/403: the key was rejected. 404: check `AI_MODEL` and `AI_BASE_URL`. 429: retried up to five times, each time waiting the longer of `Retry-After` (fractions honoured) and a growing backoff (4x, 8x, 16x... the base delay: 2, 4, 8, 16, 32 seconds), never more than a minute per wait, because a per-minute token limit only clears with time and one change makes several calls that each re-send the whole conversation; then a plain message with a wait hint. A 429 for an account with no credit (`insufficient_quota`) is not retried. 5xx and network errors: retried twice, quickly. Every wait is announced to the widget as a `waiting` event (`{seconds, reason}`; the widget says "The AI provider is busy (rate limit). Waiting N seconds, then trying again...") and can be ended at once by Cancel. A provider's own 400 `tool_use_failed` (the model wrote invalid JSON for a tool call) is not an error: the model is told and tries again, stopping after three in a row. Other 4xx: the server's message with the key scrubbed.
 
 **Economy.** The system prompt tells the model to be economical (read only what it must change, never read a file twice, edit as soon as it can), because every call re-sends the conversation and providers limit tokens per minute. Redirects, HTML error pages, an empty `choices`, and a 200 carrying an error are each reported plainly.
+
+## 17. Review mode (added after B4)
+
+Review mode (cut from the original MVP) makes a change wait for the owner's approval. With `REVIEW_MODE=on` (the default), a change that passes verification does NOT go live by itself. The owner previews it next to the live app in the recovery console, then accepts or rejects it. With `REVIEW_MODE=off` a change goes live as soon as it passes verification, exactly as in section 5.
+
+**Lifecycle (replaces step 5 of section 5 when review is on).** Admit, stage, agent edits and verify are unchanged. Then:
+1. **Review.** The change enters phase `review`. The staged copy is kept, and Evolv starts it as a **preview**: the same sandbox as the live app, a fresh empty `data/` (the preview never sees real data), on the fixed loopback port `PREVIEW_PORT`. A `review` progress event is sent. The runner stays busy: no other change, undo, redo or restore can start.
+2. **Accept** (console only): the preview is stopped, then the already-verified copy is promoted exactly as in section 5 step 5 (same checks, same swap, same automatic rollback). The change ends with `done`.
+3. **Reject** (console only), **Cancel**, or a **timeout** (`REVIEW_TIMEOUT_MS`, 30 minutes, not an `.env` setting): the preview is stopped, the workspace is discarded, the live app is untouched. The change ends with `failed` and code `rejected` or `cancelled` or `review_expired`; every message says the app was not changed.
+Nothing survives a supervisor restart: the workspace is swept at start-up and the review is gone.
+
+**Where approval lives (SEC-14).** Accepting and rejecting exist only on the console origin, with the bearer token and strict Origin (SEC-9). They are not on the app origin, because the chat widget is AI-written code: if it could accept, the AI could approve its own changes. The widget only says that the change is waiting and links to the console. App pages can still cancel a change (section 9, accepted MVP risk), which discards the review.
+
+**Preview display (SEC-15).** The console shows the live app (`http://127.0.0.1:PORT/`) and the preview (`http://127.0.0.1:PREVIEW_PORT/`) in two iframes with a before/after slider. Preview pages are AI-written, so:
+- the console page alone gets `frame-src http://127.0.0.1:<PORT> http://127.0.0.1:<PREVIEW_PORT>` (exact ports, no wildcard) in its Content-Security-Policy. `frame-ancestors 'none'`, `default-src 'self'` and every other header stay, and no API response or app-origin response changes;
+- both iframes use `sandbox="allow-scripts allow-same-origin allow-forms"`: no top navigation, no popups, no downloads, no modals. They are on other origins, so they cannot read the console page or its token;
+- the console only ever puts a URL of the form `http://127.0.0.1:<port>/` into an iframe, whatever the server sends.
+
+**API (console origin only, bearer token and Origin required).** `GET /review` answers `{review: null}` or `{review: {id, request, summary, files, diff, truncated, previewUrl, liveUrl, expiresAt}}`. `POST /review/accept` answers 200 `{version}` once the version is live, or the usual swap error (a failed promotion is rolled back as in M-R3). `POST /review/reject` answers 200 `{rejected: true}`. Both answer 404 `not_found` when nothing is waiting. `/status` reports the running change with phase `review`.
+
+**Settings.** `REVIEW_MODE` (`on` or `off`, default `on`; anything else is refused at start-up). `PREVIEW_PORT` (default `PORT+3`; must differ from `PORT`, the app port `PORT+1` and `CONSOLE_PORT`). Demo mode (section 15) always runs with review off.
+
+**New error codes:** `rejected` (409), `review_expired` (409), `preview_failed` (500, the preview could not start; the change is discarded and the app is unchanged).
+
+**Known limits.** The preview shows how the new version looks and behaves with an empty `data/`; it does not show the owner's real data. Accepting does not re-run verification, because the preview is the same verified files.
+
+## 18. Review on the app page (added after section 17)
+
+The owner reviews a change without leaving the Evolv page on the app port. This amends SEC-12, SEC-14 and SEC-15; everything else in sections 9 and 17 stands.
+
+**How it works.** The supervisor's proxy adds one `<script src="/_evolv/review.js">` tag to every HTML page it serves from the app. The script does nothing until a review is pending, which it learns by polling `GET /_evolv/api/review-pending` (answer: only `{pending: true|false}`, never an id, summary or file contents). While a review is pending it adds a full-screen overlay holding one iframe: the review page `http://127.0.0.1:<CONSOLE_PORT>/review-frame.html`. That page (supervisor-owned, console origin) contains the whole decision UI: the live app and the preview with the before/after slider, the file list, the code changes, Accept and Reject. The app's own page contains none of it.
+
+**Why this is safe enough (SEC-14, amended).** Accept and Reject are still console-origin routes that need the bearer token and the strict console Origin. They are still not on the app origin. The app page cannot read, script or click inside the review frame (another origin), and cannot fake its content, because the content is not in the app page. The token is held only by the console origin's storage; the review page reads it from there like the console does. If this browser has never been signed in to the console, the review page says so and shows nothing to click.
+
+**What the app page CAN still do.** It can hide or cover the overlay, or never show it (the review then still waits, and the console Review tab and the chat widget message still point to it). It can try clickjacking: float an invisible copy of the frame over its own fake button. Mitigation, best effort: the review page enables Accept and Reject only after the browser reports the buttons fully visible and not covered (IntersectionObserver v2 `isVisible`) for about one second. In a browser without that support, Accept needs a second confirming click after a short delay. This reduces the risk; it does not remove it, and it is documented as an accepted risk.
+
+**Origin and framing rules (SEC-12 and SEC-15, amended).**
+- The app origin's route table is now: submit, cancel, progress (section 10), plus `GET /_evolv/review.js` (the supervisor-owned loader, read from `supervisor/assets/`, which the AI cannot read or edit) and `GET /_evolv/api/review-pending`. Every other path under `/_evolv` is still 404.
+- Only `review-frame.html` (and its script and stylesheet) may be framed, and only by `http://127.0.0.1:<PORT>` and `http://localhost:<PORT>` (`frame-ancestors`; no `X-Frame-Options` on that one file). Its `frame-src` is the same two exact addresses as the console tab: the live app and the preview. Every other console file and every API answer keeps `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
+- The loader acts only in the top-level window, so the live app shown inside the review page cannot open a second overlay. It trusts messages only from the console origin, and the only things such a message can do are close the overlay and reload the page.
+- Browsers treat `localhost` and `127.0.0.1` as different sites. For the review page to see the console sign-in, browse the app at `http://127.0.0.1:<PORT>`.
+
+**Proxy injection.** For HTML responses only (GET, status 200, `text/html`): the proxy asks the app for uncompressed content, inserts the tag before the last `</body>` (or appends it), and corrects `Content-Length`. HTML larger than 2 MB, other content types, HEAD requests, redirects and errors pass through untouched. Paths under `/_evolv` are never proxied. The verifier talks to the staged app directly, so it never sees the tag.
+
+**Fallbacks.** The console Review tab (section 17) keeps working. The chat widget's message still points to the Recovery Console.
+
+## 19. Undo and redo from the app page (added after section 18)
+
+The owner can undo and redo from the Evolv page itself, with a button, instead of typing "undo this change". This amends SEC-12 and section 18 exactly as section 18 did for review; everything else stands.
+
+**How it works.** The small loader script from section 18 also shows a **bar** in the bottom-right corner of the app page: one iframe at `http://127.0.0.1:<CONSOLE_PORT>/undo-frame.html`. That page (supervisor-owned, console origin) holds the buttons **Undo this change** and, only right after an undo, **Redo**. They call the existing console routes `POST /api/versions/undo` and `/redo` with the bearer token, so M-V2 to M-V4 apply unchanged: a new version is created, it is verified in a staging copy, swapped in, and rolled back automatically if it does not start. On success the bar tells the loader to reload the page. The app's own page contains no undo or redo code and cannot call these routes (they are still absent from the app origin).
+
+**What the app page learns (amends section 18).** `GET /_evolv/api/review-pending` now answers `{pending, undoable, redoable}`: three yes/no flags and nothing else (no ids, summaries or file names). `undoable` and `redoable` are false while a change is running or waiting for review, and on a version with nothing to undo or redo, so the bar is hidden then. The version list behind the flags is cached for one second.
+
+**Injection and framing no longer depend on review mode (amends section 18).** The proxy adds the loader tag, and the supervisor serves the loader, the flag and `undo-frame.html`, whether `REVIEW_MODE` is on or off. Only the review page, the preview and the console's `frame-src` stay tied to review mode.
+
+**Framing rules (SEC-15, amended).** `undo-frame.html` may be framed only by `http://127.0.0.1:<PORT>` and `http://localhost:<PORT>` (`frame-ancestors`; no `X-Frame-Options` on that one file), and it frames nothing. Its script and stylesheet, and every other console file, keep `frame-ancestors 'none'` and `X-Frame-Options: DENY`.
+
+**Clickjacking guard.** The buttons use the same guard as Accept in section 18: usable only after the browser reports them fully visible and uncovered for about a second, or, without that support, after a second confirming click. An undo is reversible by Redo, so the guard is a precaution, not the only protection.
+
+**Loader messages.** The bar may ask the loader only to reload the page or to resize the bar (the loader clamps the width to 40 to 360 pixels and the height to 36 to 220 pixels). The loader accepts messages only from the bar's own frame at the console origin, and keeps the review overlay's messages and the bar's messages apart.
+
+**Just the button, as in the owner's mock-up.** It sits 12 pixels from the bottom-right corner, in deep indigo (#3d0fa8) with white bold text and softly rounded corners; Redo, when shown, is a white button beside it, exactly the same width and height as Undo. The bar draws no card of its own: the frame and its page are transparent (the frame sets color-scheme normal so the page shows through even in a dark theme), and the frame shrinks to the size of its buttons, so it covers and blocks nothing else on the page. Only a message (Checking..., or an error) gets a white box, so it stays readable on any background.
+
+**Not covered.** A page that hides the bar (for example with its own CSS) can stop the owner using it; the console History tab still has Undo and Redo.
+
+## 20. Multiple AI providers and the Models tab (added after section 19)
+
+The owner can save several AI **profiles** and switch between them from the recovery console, without editing `.env` or restarting. This amends section 16 (where `AI_BASE_URL` may come from); everything else in sections 9 and 16 stands.
+
+**A profile** is `{id, name, provider, baseUrl, model, key}`. `provider` is `anthropic` or `openai` (any OpenAI-compatible server, section 16: OpenAI, Groq, a local server). Exactly one profile is **active**. The change runner builds its adapter from the active profile, so the agent loop, tools and every safety rule are unchanged. At most 20 profiles.
+
+**Where it is stored.** `state/ai-profiles.json` (git-ignored, outside `app/`, so the sandboxed app and the agent cannot read it). Until the owner first saves a change in the Models tab the file does not exist and the only profile is the one in `.env` ("From .env"); its key stays in `.env` and is never copied. A saved profile's key is stored in this file in plain text, like `.env` today. A damaged file is never replaced: Status and the console keep working, changes are refused with `profiles_unreadable` (503) and the message names the file and the `.bak` backup.
+
+**The key (SEC-11, extended).** No API answer ever contains a key: a profile shows only `keySet` and the last four characters (when the key is 12 or more characters). The key is held non-enumerable in memory, sent only to that profile's configured address, and the console key box is always empty when a form opens. The Models page never stores a key in the browser.
+
+**Where a key may be sent (extends section 16).** The same rules as `AI_BASE_URL` apply to every save: https only (http only for this computer), no login, query or fragment, not the full `/chat/completions` address, and an Anthropic profile can never have an address. Refusals never echo what was typed. **Changing a profile's provider or address requires typing the key again** (or removing it on purpose): a saved key, or the `.env` key, is never sent to a new place without that.
+
+**Switching is safe.** Activate, edit and delete take the runner's exclusive lock: refused with 409 `busy` while a change runs or waits for review, so one change uses one profile from start to end. The active profile cannot be deleted (409 `conflict`). A profile with no key (and not a local server) is refused at admission before any AI call, with a message that names the Models tab.
+
+**API (console origin only, bearer token and Origin, like section 10).** `GET /models` answers `{activeId, problem, profiles}`. `POST /models` (201), `PUT /models/:id`, `DELETE /models/:id`, `POST /models/:id/activate`. `POST /models/:id/test` sends one tiny tool-less request (`ok` reply, a few tokens, counted in the ledger under `model-test`, refused when the budget is spent) and answers 200 `{ok:true, model, ms, tokens}` or 200 `{ok:false, message}` with the provider's reason (key scrubbed). None of these routes exist on the app origin (SEC-12): app pages cannot read or change the model settings.
+
+**Console.** A **Models** tab (`console/models.js`, served like the other console files) lists the profiles (name, provider, model, host, key status, "In use"), with Add, Edit, Make active, Test and Delete. Server text is written with `textContent` only. Status shows the active profile's provider, model and host.
+
+**Not covered.** Per-change model choice, automatic fallback to another profile, and prices or model lists fetched from providers. Error texts that say "check AI_API_KEY in the .env file" are the adapters' own and can name `.env` even for a saved profile.
+
+**New error codes:** `conflict` (409), `profiles_unreadable` (503).
+
+## 21. Automatic repair (added after section 20)
+
+When a change fails verification (section 5, step 4), the agent gets **one** more try before the change is discarded. This amends step 4 and the sentence "No repair attempt in the MVP"; everything else in sections 5 and 9 stands.
+
+**Lifecycle.** Admit, stage, agent edits and verify are unchanged. If verification fails with `verify_failed` and repair is on:
+1. A `repair` progress event (`{attempt: 1}`) is sent, and the phase goes back to `agent`.
+2. The agent runs again in the **same staging copy**, in a **fresh conversation** (not a replay of the first one). Its first message holds the original request, its own earlier one-sentence summary, the files it changed, the failure message, and the checker output. The checker output comes from the app being checked, so it is framed as **data, not instructions**, between fixed markers, with any run of three or more `<` or `>` removed so it cannot close its own frame. The system prompt and every tool rule are the same as for any change.
+3. The result is verified again by the same verifier. If it passes, the change continues exactly as before (review, then promote, or promote at once). Its summary is the repair's summary, which is told to describe the whole change. It is **one version**: the repair is not a version of its own.
+4. If it fails again, the change ends as `verify_failed` and is discarded. The message is the usual one plus "Evolv also tried one automatic repair, and the checks still did not pass.", with the output of the last check. The app was not changed.
+
+**What is repaired.** Only a failed verification. Not `no_changes`, cancel, budget or limit errors, provider errors, a failed preview or a failed swap (a failed swap is already rolled back, M-R3).
+
+**Limits.** One attempt (`MAX_REPAIR_ATTEMPTS`), at most 15 agent steps for the repair, and only if at least 30 seconds of the 5-minute change limit remain; the repair gets the time that is left. It shares the per-change token limit and the total budget: `checkBeforeCall` runs before the repair starts, and if it refuses, no repair is tried and the original verification failure is reported with the reason ("No automatic repair was tried: ..."). If the repair agent fails for any other reason (a limit, a provider error), the original verification failure is reported with "Evolv also tried an automatic repair, but it could not be completed: ...". Cancel works during the repair and ends the change as `cancelled`. Both runs' tokens and steps are added to the change's cost (M-V1, M-U1).
+
+**Setting.** `AUTO_REPAIR=on|off` in `.env` (default `on`; anything else is refused at start-up). Off means a failed verification is final, as in section 5. Demo mode always runs with it off. The setting is in `.env`, which the AI cannot read or write.
+
+**Cost.** A change that needs a repair uses roughly double the tokens. A change that passes the first time costs exactly what it did before.
+
+**Chat widget.** The `repair` event shows "The checks found a problem with the change. Trying to fix it automatically...". Nothing is live meanwhile. An existing `app/` keeps the widget it was seeded with, so it simply shows nothing for this event; the repair still works.
+
+**New progress event:** `repair`. **No new error codes.**

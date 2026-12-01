@@ -1,0 +1,10 @@
+/* The original look. This file is not loaded by the page: it is the record of the default theme.
+   When the user asks for the default, original, light or reset look, set the variables in the :root
+   block of public/style.css to exactly these values. Do not invent others. */
+:root {
+  --ink: #111111;
+  --muted: #7b7b86;
+  --link: #4a14d9;
+  --card-ink: #111111;
+  --page-bg: radial-gradient(125% 125% at 50% 10%, #fff 40%, #6366f1 100%);
+}

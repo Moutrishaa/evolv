@@ -95,6 +95,16 @@ function follow(id) {
     const d = payload(e);
     say(`${d.label || 'Checking your app'}...`);
   });
+  // Review mode: the change is ready but NOT live. Only the owner can decide, in the Recovery Console, on
+  // purpose: this page is part of the app, so it must never be able to approve its own change.
+  stream.addEventListener('review', (e) => {
+    const d = payload(e);
+    const what = typeof d.summary === 'string' && d.summary ? ` ${d.summary}` : '';
+    say(`Your change is ready:${what} It is waiting for your approval, and nothing has changed yet. The review opens on this page. If it does not, use the Recovery Console.`);
+    pointToConsole();
+  });
+  // The automatic checks found a problem: the assistant gets one more try, and nothing is live meanwhile.
+  stream.addEventListener('repair', () => say('The checks found a problem with the change. Trying to fix it automatically...'));
   stream.addEventListener('promoting', () => say('Putting the new version live...'));
   stream.addEventListener('waiting', (e) => {
     const d = payload(e);

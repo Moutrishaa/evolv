@@ -17,3 +17,49 @@ code { background: #eef; padding: 0.1rem 0.3rem; }
 .demo-banner { position: sticky; top: 0; z-index: 10; padding: 0.6rem 1.5rem; background: #b00020; color: #fff; text-align: center; font-size: 1rem; }
 #status-list button { margin-left: 0.75rem; padding: 0.25rem 0.8rem; font: inherit; border: 1px solid #a00; border-radius: 0.4rem; background: #fff; color: #a00; cursor: pointer; }
 #status-list button:disabled { opacity: 0.5; cursor: not-allowed; }
+#history-actions { display: flex; gap: 0.5rem; margin-bottom: 0.75rem; }
+#tab-history button { font: inherit; padding: 0.3rem 0.9rem; border: 1px solid #1f3a6e; border-radius: 0.4rem; background: #fff; color: #1f3a6e; cursor: pointer; }
+#tab-history button:disabled { opacity: 0.5; cursor: not-allowed; }
+#history-message { margin: 0 0 0.75rem; padding: 0.5rem 0.75rem; background: #eef3ff; border: 1px solid #b8c8ee; }
+#history-message.problem { background: #fff0f0; border-color: #e0a0a0; color: #8a0000; }
+#history-list { list-style: none; margin: 0; padding: 0; }
+#history-list li { padding: 0.6rem 0; border-top: 1px solid #ddd; }
+#history-list li.current { background: #f6faff; }
+.version-head { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: baseline; }
+.version-id { font-weight: 700; }
+.version-time, .version-detail { color: #555; font-size: 0.9rem; }
+.version-kind { font-size: 0.75rem; padding: 0.05rem 0.4rem; border-radius: 0.6rem; background: #e6e8ec; }
+.version-buttons { display: flex; gap: 0.5rem; margin-top: 0.35rem; }
+#diff-view { margin-top: 0.5rem; padding: 0.75rem; background: #f7f7f9; border: 1px solid #ddd; }
+#compare-stage { position: relative; width: 100%; height: 55vh; min-height: 280px; border: 1px solid #999; background: #fff; overflow: hidden; }
+#compare-stage iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; background: #fff; }
+#frame-new { clip-path: inset(0 0 0 50%); }
+#compare-divider { position: absolute; top: 0; bottom: 0; left: 50%; width: 3px; margin-left: -1px; background: #1f3a6e; pointer-events: none; }
+.compare-labels { display: flex; justify-content: space-between; margin: 0 0 0.25rem; font-weight: 600; }
+.compare-slide { display: block; margin-top: 0.5rem; }
+#compare-range { width: 100%; }
+.compare-note { color: #555; font-size: 0.9rem; }
+#review-actions { display: flex; gap: 0.75rem; margin: 1rem 0; }
+#review-actions button { font: inherit; padding: 0.5rem 1.2rem; border-radius: 0.4rem; cursor: pointer; border: 1px solid #1f3a6e; background: #fff; color: #1f3a6e; }
+#review-accept { background: #1f3a6e !important; color: #fff !important; }
+#review-actions button:disabled { opacity: 0.5; cursor: not-allowed; }
+#review-message { padding: 0.5rem 0.75rem; background: #eef3ff; border: 1px solid #b8c8ee; }
+#review-message.problem { background: #fff0f0; border-color: #e0a0a0; color: #8a0000; }
+#review-files { margin: 0.25rem 0 0.75rem; padding-left: 1.25rem; }
+nav button[data-tab="review"]:not([hidden]) { background: #fff3cd; border-color: #d4a017; }
+nav button[hidden] { display: none; }
+
+/* Models tab */
+#tab-models button { font: inherit; padding: 0.3rem 0.9rem; border: 1px solid #1f3a6e; border-radius: 0.4rem; background: #fff; color: #1f3a6e; cursor: pointer; }
+#tab-models button:disabled { opacity: 0.5; cursor: not-allowed; }
+#models-list { list-style: none; padding: 0; margin: 0 0 1rem; display: grid; gap: 0.6rem; }
+#models-list li { border: 1px solid #ccc; border-radius: 0.5rem; padding: 0.7rem 0.9rem; background: #fff; }
+#models-list li.current { border-color: #1f3a6e; }
+#model-form { display: grid; gap: 0.7rem; max-width: 34rem; margin-top: 1rem; padding: 1rem; border: 1px solid #ccc; border-radius: 0.5rem; background: #fff; }
+#model-form label { display: grid; gap: 0.25rem; font-weight: 600; }
+#model-form label:has(input[type="checkbox"]) { display: flex; gap: 0.5rem; align-items: center; font-weight: 400; }
+#model-form input[type="text"], #model-form input[type="password"], #model-form select { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid #999; border-radius: 0.3rem; }
+#model-form [hidden] { display: none; }
+#model-key-help { margin: 0; font-size: 0.9rem; color: #555; }
+#model-form .form-buttons { display: flex; gap: 0.5rem; }
+#models-message.problem { color: #9b1c1c; }

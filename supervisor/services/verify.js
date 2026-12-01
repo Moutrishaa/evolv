@@ -298,8 +298,8 @@ export async function verifyWorkspace({ dir, timeoutMs, settleMs = 2000, console
   }
 }
 
-/** @param {import('node:child_process').ChildProcess|null} child @param {Promise<void>} exited */
-async function stopChild(child, exited) {
+/** Stops a child process and everything it started (taskkill on Windows if it will not go). Also used by the preview. @param {import('node:child_process').ChildProcess|null} child @param {Promise<void>} exited */
+export async function stopChild(child, exited) {
   if (!child || child.exitCode !== null || child.signalCode) return;
   child.kill();
   const outcome = await Promise.race([exited.then(() => 'exited'), sleep(3000).then(() => 'timeout')]);

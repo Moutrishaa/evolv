@@ -1,0 +1,15 @@
+html, body { margin: 0; background: transparent; overflow: hidden; }
+body { font: 14px/1.35 system-ui, sans-serif; color: #1a1a1a; }
+main { display: inline-block; max-width: 352px; padding: 4px; box-sizing: border-box; }
+#uf-actions { display: inline-grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 8px; }
+button { white-space: nowrap; font: inherit; font-size: 13px; font-weight: 600; padding: 8px 13px; border-radius: 10px; cursor: pointer; border: 0; background: #fff; color: #3d0fa8; box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18); }
+#uf-undo { background: #3d0fa8; color: #fff; }
+#uf-redo { background: #fff; color: #3d0fa8; }
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+p { margin: 0; }
+#uf-message, #uf-login { margin-top: 6px; padding: 8px 12px; background: #fff; border-radius: 10px; box-shadow: 0 2px 8px rgba(0, 0, 0, 0.3); }
+#uf-login { margin-top: 0; }
+#uf-message { color: #3d0fa8; }
+#uf-message.problem { color: #8a0000; }
+code { background: #eef; padding: 0 3px; }
+[hidden] { display: none; }

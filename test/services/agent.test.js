@@ -174,6 +174,15 @@ test('the system prompt carries the PRD rules', () => {
   assert.ok(!/[^\x00-\x7f]/.test(p), 'keep the prompt plain ASCII');
 });
 
+test('the system prompt tells the model to copy the recorded default theme instead of inventing one', () => {
+  const p = buildSystemPrompt();
+  assert.match(p, /default, original, light or reset/i);
+  assert.match(p, /public\/default-theme\.css/);
+  assert.match(p, /exactly/i);
+  assert.match(p, /do not invent/i);
+  assert.ok(!/[^\x00-\x7f]/.test(p));
+});
+
 test('the request goes in the first user message; the API key is never in anything sent', async () => {
   const env = await setup({ script: [reply([toolUse('finish', { summary: 'ok' })])] });
   await env.run({ request: 'Add a notes page' });

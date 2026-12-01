@@ -162,7 +162,9 @@ test('a change that blanks the page but passes the checks goes live, and the con
   try {
     const { last } = await env.runChange('Remove everything from the home page');
     assert.equal(last.type, 'done', JSON.stringify(last));
-    assert.equal((await request(`${env.base}/`)).body, blank);
+    // The page is exactly what the AI wrote, plus the one supervisor-owned loader tag the proxy adds to every page.
+    assert.equal((await request(`${env.base}/`)).body, blank + '<script src="/_evolv/review.js"></script>');
+    assert.equal((await request(`http://127.0.0.1:${env.appPort}/`)).body, blank, 'the stored page itself is untouched');
     // The way back is intact: the pointer page, the console shell, and the authenticated API.
     assert.ok((await request(`${env.base}/_evolv`)).body.includes(`http://127.0.0.1:${env.consolePort}/`));
     assert.equal((await request(`${env.cbase}/`)).status, 200);

@@ -23,7 +23,7 @@ before(async () => {
   const appPort = await getFreePort();
   const config = loadConfig({
     envText: `AI_API_KEY=${AI_KEY}`,
-    env: { PORT: String(port), CONSOLE_PORT: String(consolePort) },
+    env: { PORT: String(port), CONSOLE_PORT: String(consolePort), REVIEW_MODE: 'off' },
   });
   fake = await startFakeProvider({
     apiKey: AI_KEY,

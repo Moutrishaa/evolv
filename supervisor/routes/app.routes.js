@@ -2,16 +2,20 @@
 // and read its progress. Undo, restore, reset, history, status and logs do not exist on this port.
 import { SAFE_METHODS } from '../constants/http.js';
 import { APP_ID_RE } from '../constants/patterns.js';
-import { fail, failFrom, send, respond, readJsonBody, hostsFor, originsFor, originAllowed, decodePath, isConsolePath } from '../middleware/http.js';
+import { fail, failFrom, send, sendJson, respond, readJsonBody, hostsFor, originsFor, originAllowed, decodePath, isConsolePath } from '../middleware/http.js';
 import { matchRoute } from './router.js';
 import { consolePointerPage } from '../views/html.js';
 
 /**
  * App origin: a pointer page at /_evolv, and the three routes app pages may use.
- * @param {{ port: number, consolePort: number, routes: import('./router.js').Routes, banner?: string }} o
+ * @param {{ port: number, consolePort: number, routes: import('./router.js').Routes, banner?: string,
+ *   reviewLoader?: string, getFlags?: () => Promise<{ pending: boolean, undoable: boolean, redoable: boolean }> }} o
  *   routes are the ONLY routes served under /_evolv/api (submit, cancel, events)
+ *   reviewLoader: the supervisor-owned script served at /_evolv/review.js, plus a read-only
+ *   GET /_evolv/api/review-pending that answers only { pending, undoable, redoable }, three yes/no flags
+ *   (MVP PRD sections 18 and 19). These two are the only additions.
  */
-export function createAppApi({ port, consolePort, routes, banner }) {
+export function createAppApi({ port, consolePort, routes, banner, reviewLoader, getFlags = async () => ({ pending: false, undoable: false, redoable: false }) }) {
   const hosts = hostsFor(port);
   const origins = originsFor(port);
   const pointerPage = consolePointerPage({ consolePort, banner });
@@ -27,6 +31,16 @@ export function createAppApi({ port, consolePort, routes, banner }) {
 
         if ((raw === '/_evolv' || raw === '/_evolv/') && SAFE_METHODS.has(method)) {
           return send(res, 200, { 'Content-Type': 'text/html; charset=utf-8' }, method === 'HEAD' ? undefined : pointerPage);
+        }
+
+        // Review mode: the loader script, and a yes/no flag. Exact spelling, read-only, nothing about the change itself.
+        if (reviewLoader !== undefined && raw === '/_evolv/review.js' && SAFE_METHODS.has(method)) {
+          return send(res, 200, { 'Content-Type': 'text/javascript; charset=utf-8' }, method === 'HEAD' ? undefined : reviewLoader);
+        }
+        if (reviewLoader !== undefined && raw === '/_evolv/api/review-pending' && SAFE_METHODS.has(method)) {
+          if (!originAllowed(req, origins)) return fail(res, 403, 'forbidden', 'Origin not allowed.');
+          const f = await getFlags();
+          return sendJson(res, 200, { pending: f.pending === true, undoable: f.undoable === true, redoable: f.redoable === true }); // booleans only, whatever getFlags returns
         }
 
         // Canonical spelling only. Anything else under /_evolv is a 404.

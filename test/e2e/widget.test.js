@@ -262,9 +262,10 @@ test('other waits are explained too, and a missing or odd number of seconds neve
 // ---------- the redesigned page: Manrope, the composer, the prompt chips ----------
 const chipRequests = [...html.matchAll(/<button[^>]*class="chip"[^>]*data-request="([^"]*)"[^>]*>([^<]*)<\/button>/g)].map((m) => ({ request: m[1], label: m[2].trim() }));
 
-test('the page has the six prompt chips with the spelling fixed, and nothing it cannot do', () => {
+test('the page has the seven prompt chips with the spelling fixed, and nothing it cannot do', () => {
   assert.deepEqual(chipRequests.map((c) => c.label), [
     'Change the background to dark gradient background',
+    'Reset to the default background',
     'Add a notes page',
     'Split the screen into two columns',
     'Add a to-do list',
@@ -351,4 +352,49 @@ test('the page background is the indigo gradient, and the old pastel glow and ba
   assert.match(css, /body\s*\{[^}]*background:\s*var\(--page-bg\)/);
   assert.ok(!/fafafa|--pastel|rgba\(255, 214, 236/.test(css), 'no leftover background colours');
   assert.equal(css.split('radial-gradient(').length, 2, 'exactly one gradient is used for the page');
+});
+
+// ---------- going back to the default look ----------
+// The AI must never invent "the default". The exact values are written down in style.css (a comment the
+// dark change cannot overwrite) and in a reset chip, and the supervisor's prompt tells it to copy them.
+const DEFAULTS = {
+  'page-bg': 'radial-gradient(125% 125% at 50% 10%, #fff 40%, #6366f1 100%)',
+  ink: '#111111',
+  muted: '#7b7b86',
+  link: '#4a14d9',
+  'card-ink': '#111111',
+};
+
+test('the default theme is recorded in its own file, which matches the real :root and is not loaded by the page', () => {
+  const read = (p) => fs.readFileSync(path.join(ROOT, 'seed', 'public', p), 'utf8');
+  const record = read('default-theme.css');
+  const css = read('style.css');
+  for (const [name, value] of Object.entries(DEFAULTS)) {
+    const line = '--' + name + ': ' + value + ';';
+    assert.equal(record.split(line).length, 2, 'default-theme.css has ' + line + ' once');
+    assert.equal(css.split(line).length, 2, 'style.css has ' + line + ' once (the dark chip edits it by exact match)');
+  }
+  assert.ok(!/(href|src)="[^"]*default-theme/.test(html), 'the page does not load it');
+  assert.ok(!css.includes('Default theme'), 'style.css has no second copy');
+});
+
+test('the reset chip asks for exactly the default values, in :root only', () => {
+  const chip = chipRequests.find((c) => c.label === 'Reset to the default background');
+  assert.ok(chip, 'the reset chip exists');
+  for (const [name, value] of Object.entries(DEFAULTS)) assert.ok(chip.request.includes('--' + name + ': ' + value + ';'), 'names --' + name);
+  assert.match(chip.request, /:root/);
+  assert.match(chip.request, /Recovery console/);
+  assert.ok(chip.request.length <= 4000);
+});
+
+test('an automatic repair is explained in plain words, keeps the form locked, and the next step replaces it', async () => {
+  const w = load({ fetchImpl: async () => ok(202, { id: ID }) });
+  await submit(w);
+  w.es().emit('repair', { attempt: 1 });
+  assert.match(w.els['chat-log'].textContent, /problem/i);
+  assert.match(w.els['chat-log'].textContent, /fix|repair/i);
+  assert.equal(w.els['chat-send'].disabled, true);
+  assert.equal(w.els['chat-cancel'].hidden, false, 'Cancel still works during the repair');
+  w.es().emit('step', { step: 1 });
+  assert.match(w.els['chat-log'].textContent, /working/i);
 });

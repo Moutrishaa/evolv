@@ -23,21 +23,27 @@ export const openaiChangeScript = (files, summary = 'Made the requested change.'
 ];
 
 /** provider: 'anthropic' (default) or 'openai' (an OpenAI-compatible fake server under /v1). */
-export async function startEnv({ script = [], envText = '', settleMs = 200, tokenBudget, prepare, provider = 'anthropic' } = {}) {
+/**
+ * review: true starts with REVIEW_MODE=on (a verified change waits for approval); the default is off,
+ * so the older tests keep their instant promotion. reviewTimeoutMs is a code-level seam, never an env setting.
+ * repair: true starts with AUTO_REPAIR=on; the default is off, so the older tests keep their single AI try.
+ */
+export async function startEnv({ script = [], envText = '', settleMs = 200, tokenBudget, prepare, provider = 'anthropic', review = false, reviewTimeoutMs, repair = false } = {}) {
   const tmp = makeTempDir('evolv-e2e-');
   fs.cpSync(path.join(ROOT, 'seed'), path.join(tmp.dir, 'seed'), { recursive: true });
   fs.cpSync(path.join(ROOT, 'console'), path.join(tmp.dir, 'console'), { recursive: true });
   const port = await getFreePort();
   const consolePort = await getConsolePortFor(port);
   const appPort = await getFreePort();
+  const previewPort = await getFreePort();
   const config = loadConfig({
     envText: `AI_API_KEY=${AI_KEY}\n${provider === 'openai' ? 'AI_PROVIDER=openai\nAI_MODEL=test-model-x\n' : ''}${tokenBudget ? `TOKEN_BUDGET=${tokenBudget}\n` : ''}${envText}`,
-    env: { PORT: String(port), CONSOLE_PORT: String(consolePort), VERIFY_TIMEOUT_MS: '4000' },
+    env: { PORT: String(port), CONSOLE_PORT: String(consolePort), PREVIEW_PORT: String(previewPort), REVIEW_MODE: review ? 'on' : 'off', AUTO_REPAIR: repair ? 'on' : 'off', VERIFY_TIMEOUT_MS: '4000' },
   });
   if (prepare) await prepare(tmp.dir); // e.g. damage a file before the supervisor starts
   const fake = provider === 'openai' ? await startFakeOpenAI({ apiKey: AI_KEY, basePath: '/v1', script }) : await startFakeProvider({ apiKey: AI_KEY, script });
   // aiBaseUrl and verifySettleMs are code-level test seams, never environment settings.
-  const sup = await startSupervisor({ config, root: tmp.dir, appPort, aiBaseUrl: fake.url, aiRetryDelayMs: 1, verifySettleMs: settleMs });
+  const sup = await startSupervisor({ config, root: tmp.dir, appPort, aiBaseUrl: fake.url, aiRetryDelayMs: 1, verifySettleMs: settleMs, reviewTimeoutMs });
   const base = `http://127.0.0.1:${port}`;
   const cbase = `http://127.0.0.1:${consolePort}`;
   const auth = { Authorization: `Bearer ${sup.consoleKey}` };
@@ -45,7 +51,7 @@ export async function startEnv({ script = [], envText = '', settleMs = 200, toke
   await waitFor(async () => (await request(`${base}/health`)).status === 200, { timeout: 15000, what: 'live app' });
 
   const env = {
-    sup, fake, base, cbase, auth, appDir, root: tmp.dir, port, consolePort, appPort,
+    sup, fake, base, cbase, auth, appDir, root: tmp.dir, port, consolePort, appPort, previewPort,
     versions: () => listVersions(appDir),
     status: async () => JSON.parse((await request(`${cbase}/api/status`, { headers: auth })).body),
     /** Submit from an "app page": same origin, JSON. */

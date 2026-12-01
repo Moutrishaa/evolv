@@ -14,6 +14,9 @@
 
   <nav aria-label="Console sections">
     <button type="button" data-tab="status" aria-selected="true">Status</button>
+    <button type="button" data-tab="history" aria-selected="false">History</button>
+    <button type="button" data-tab="review" aria-selected="false" hidden>Review</button>
+    <button type="button" data-tab="models" aria-selected="false">Models</button>
     <button type="button" data-tab="logs" aria-selected="false">Logs</button>
   </nav>
 
@@ -28,11 +31,74 @@
       <dl id="status-list"></dl>
       <p id="status-error" role="alert" hidden></p>
     </section>
+    <section id="tab-history" aria-label="History" hidden>
+      <div id="history-actions">
+        <button type="button" id="history-undo" disabled>Undo</button>
+        <button type="button" id="history-redo" disabled>Redo</button>
+      </div>
+      <p id="history-message" role="status" hidden></p>
+      <ol id="history-list"></ol>
+      <h2 id="diff-title" hidden></h2>
+      <p id="diff-note" hidden></p>
+      <pre id="diff-view" hidden></pre>
+    </section>
+    <section id="tab-review" aria-label="Review" hidden>
+      <h2 id="review-title"></h2>
+      <p id="review-request"></p>
+      <p id="review-expires"></p>
+      <ul id="review-files"></ul>
+      <div id="compare">
+        <p class="compare-labels"><span>Before: your app now</span><span>After: with this change</span></p>
+        <div id="compare-stage">
+          <iframe id="frame-live" title="Your app as it is now" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
+          <iframe id="frame-new" title="Your app with this change" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
+          <div id="compare-divider"></div>
+        </div>
+        <label class="compare-slide">Drag to compare
+          <input type="range" id="compare-range" min="0" max="100" step="1" value="50">
+        </label>
+        <p class="compare-note">The preview starts with no saved data, so it shows how the app looks and behaves, not your own data.</p>
+      </div>
+      <div id="review-actions">
+        <button type="button" id="review-accept">Accept and put it live</button>
+        <button type="button" id="review-reject">Reject</button>
+      </div>
+      <p id="review-message" role="status" hidden></p>
+      <h3>The code changes</h3>
+      <p id="review-diff-note" hidden></p>
+      <pre id="review-diff"></pre>
+    </section>
+    <section id="tab-models" aria-label="Models" hidden>
+      <p id="models-note">Choose which AI model writes your changes. You can save several (Anthropic, or any OpenAI-compatible service such as OpenAI, Groq or a server on this computer) and switch between them. The one marked "In use" is used for the next change. Keys are stored only on this computer and are never shown again.</p>
+      <p id="models-message" role="status" hidden></p>
+      <ul id="models-list"></ul>
+      <button type="button" id="model-add">Add a model</button>
+      <form id="model-form" autocomplete="off" hidden>
+        <h2 id="model-form-title">Add a model</h2>
+        <label>Name <input id="model-name" type="text" maxlength="60" required></label>
+        <label>Provider
+          <select id="model-provider">
+            <option value="anthropic">Anthropic</option>
+            <option value="openai">OpenAI-compatible (OpenAI, Groq, a local server...)</option>
+          </select>
+        </label>
+        <label id="model-url-row" hidden>Address <input id="model-url" type="text" maxlength="300" placeholder="https://api.groq.com/openai/v1 (blank means OpenAI)"></label>
+        <label>Model <input id="model-model" type="text" maxlength="100" required placeholder="for example claude-sonnet-5-5"></label>
+        <label>API key <input id="model-key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false"></label>
+        <p id="model-key-help"></p>
+        <label id="model-clear-row" hidden><input id="model-clear" type="checkbox"> Remove the saved key</label>
+        <div class="form-buttons">
+          <button type="submit" id="model-save">Save</button>
+          <button type="button" id="model-cancel">Cancel</button>
+        </div>
+      </form>
+    </section>
     <section id="tab-logs" aria-label="Logs" hidden>
       <pre id="log-view"></pre>
     </section>
   </main>
 
   <script src="/console.js"></script>
+  <script src="/models.js"></script>
 </body>
 </html>

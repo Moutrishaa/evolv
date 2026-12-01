@@ -6,15 +6,16 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { loadConfig } from './config/config.js';
 import { AppProcess } from './models/app-process.js';
-import { ensureSeeded, listVersions } from './models/versions.js';
-import { promote } from './services/promote.js';
+import { ensureSeeded, listVersions, undoableVersion, redoableVersion } from './models/versions.js';
+import { promote, applyVersion } from './services/promote.js';
 import { createProxy } from './controllers/proxy.controller.js';
 import { createConsoleApi } from './routes/console.routes.js';
 import { createAppApi, createFrontHandler } from './routes/app.routes.js';
 import { ensureConsoleKey } from './middleware/auth.js';
 import { Ledger } from './models/ledger.js';
-import { AnthropicProvider } from './services/providers/anthropic.js';
-import { OpenAIProvider } from './services/providers/openai.js';
+import { ProfileStore } from './models/ai-profiles.js';
+import { createProviderHub } from './services/providers/hub.js';
+import { createModelsController } from './controllers/models.controller.js';
 import { ChangeRunner } from './services/change-runner.js';
 import { sweepWorkspaces } from './models/workspace.js';
 import { verifyWorkspace, createAppControl } from './services/verify.js';
@@ -22,15 +23,18 @@ import { EventHub } from './models/event-hub.js';
 import { CHANGE_TIMEOUT_MS } from './constants/limits.js';
 import { createChangeRoutes } from './controllers/change.controller.js';
 import { createConsoleController } from './controllers/console.controller.js';
+import { createPreview } from './services/preview.js';
+import { buildReviewLoader } from './views/review-loader.js';
+import { REVIEW_TAG } from './constants/http.js';
 
 /**
- * @param {{ config: import('./config/config.js').Config, root: string, appPort?: number, aiBaseUrl?: string, verifySettleMs?: number, aiRetryDelayMs?: number,
+ * @param {{ config: import('./config/config.js').Config, root: string, appPort?: number, aiBaseUrl?: string, verifySettleMs?: number, aiRetryDelayMs?: number, reviewTimeoutMs?: number,
  *   provider?: { assertReady: () => void, complete: Function }, dataRoot?: string, demo?: { banner: string } }} o
  *   Optional hooks, all set only by code that starts the supervisor, never read from .env or the environment:
  *   aiBaseUrl, verifySettleMs and aiRetryDelayMs (tests), provider (a stand-in for the AI), dataRoot (where app/ and state/ live,
  *   default: root) and demo (shows a banner and reports mode "demo"). `npm start` sets none of them.
  */
-export async function startSupervisor({ config, root, appPort = config.port + 1, aiBaseUrl, verifySettleMs = 2000, aiRetryDelayMs, provider: providerOverride, dataRoot = root, demo }) {
+export async function startSupervisor({ config, root, appPort = config.port + 1, aiBaseUrl, verifySettleMs = 2000, aiRetryDelayMs, reviewTimeoutMs, provider: providerOverride, dataRoot = root, demo }) {
   const appDir = path.join(dataRoot, 'app');
   const dataDir = path.join(appDir, 'data');
   const stateDir = path.join(dataRoot, 'state'); // outside app/: the sandbox cannot read it
@@ -43,24 +47,37 @@ export async function startSupervisor({ config, root, appPort = config.port + 1,
   // A damaged usage file must not stop the supervisor (the console has to stay reachable):
   // the ledger reports the problem and blocks changes instead.
   const ledger = new Ledger({ file: path.join(stateDir, 'usage.json'), totalBudget: config.tokenBudget, changeLimit: config.changeTokenLimit });
-  const provider =
-    providerOverride ??
-    (config.provider === 'openai'
-      ? new OpenAIProvider({ apiKey: config.apiKey, model: config.model, baseUrl: aiBaseUrl ?? config.baseUrl, retryDelayMs: aiRetryDelayMs })
-      : new AnthropicProvider({ apiKey: config.apiKey, model: config.model, baseUrl: aiBaseUrl, retryDelayMs: aiRetryDelayMs }));
-  // Where AI requests go, shown in the console (the host and model, never the key).
-  const ai = demo
-    ? { provider: 'demo (scripted)', model: null, host: null }
-    : config.provider === 'openai'
-      ? /** @type {any} */ (provider).describe?.() ?? { provider: 'openai', model: config.model, host: null }
-      : { provider: 'anthropic', model: config.model, host: aiBaseUrl ? new URL(aiBaseUrl).host : 'api.anthropic.com' };
+  // AI profiles (MVP PRD section 20): until the owner saves one in the console's Models tab, the only profile is the
+  // one in .env. The provider the runner uses is built from whichever profile is active when a change starts.
+  const profiles = new ProfileStore({
+    file: path.join(stateDir, 'ai-profiles.json'),
+    seed: { provider: config.provider, model: config.model, baseUrl: config.baseUrl },
+    envKey: config.apiKey,
+  });
+  const providerHub = createProviderHub({ store: profiles, baseUrlOverride: aiBaseUrl, retryDelayMs: aiRetryDelayMs });
+  const provider = providerOverride ?? providerHub;
+  // Where AI requests go, shown in the console (the host and model, never the key). Read at the time it is asked for,
+  // because the active profile can change. A damaged profiles file must not break Status.
+  const describeAi = () => {
+    if (demo) return { provider: 'demo (scripted)', model: null, host: null };
+    try {
+      return providerHub.describe();
+    } catch {
+      return { provider: 'unavailable (the AI profiles file is damaged)', model: null, host: null };
+    }
+  };
 
   const app = new AppProcess({ appDir, dataDir, port: appPort });
-  const proxy = createProxy({ getPort: () => appPort });
+  // The proxy adds the loader tag to the app's HTML pages, and the supervisor serves the loader. The loader shows the review
+  // overlay (review mode) and the undo and redo bar (always). MVP PRD sections 18 and 19.
+  const reviewLoader = buildReviewLoader({ consoleOrigin: 'http://127.0.0.1:' + config.consolePort });
+  const proxy = createProxy({ getPort: () => appPort, injectTag: REVIEW_TAG });
   const control = createAppControl({ proc: app, port: appPort });
 
   // Progress events for the widget and the console. Real paths are scrubbed from everything it sends.
   const hub = new EventHub({ scrubPaths: [root, appDir, stateDir, workspacesDir] });
+  // Review mode keeps a verified change running in a sandboxed preview, on its own fixed loopback port, until it is accepted or rejected.
+  const preview = config.reviewMode ? createPreview({ port: config.previewPort, timeoutMs: config.verifyTimeoutMs }) : undefined;
   const changes = new ChangeRunner({
     appDir,
     workspacesDir,
@@ -70,6 +87,11 @@ export async function startSupervisor({ config, root, appPort = config.port + 1,
     timeoutMs: CHANGE_TIMEOUT_MS,
     onEvent: (e) => hub.publish(/** @type {any} */ (e)),
     log: (line) => app.logs.push(line),
+    reviewMode: config.reviewMode,
+    repair: config.autoRepair, // one automatic repair after a failed verification (MVP PRD section 21)
+    preview,
+    previewPort: config.previewPort,
+    reviewTimeoutMs,
     verify: (ws, opts) => verifyWorkspace({ dir: ws.dir, timeoutMs: config.verifyTimeoutMs, settleMs: verifySettleMs, consolePort: config.consolePort, ...opts }),
     promote: (args) => promote({ appDir, app: control, healthTimeoutMs: Math.max(config.verifyTimeoutMs, 10_000), ...args }),
   });
@@ -81,14 +103,55 @@ export async function startSupervisor({ config, root, appPort = config.port + 1,
     key: consoleKey,
     consoleDir: path.join(root, 'console'),
     banner: demo?.banner,
+    // The console page may frame the live app and the preview, and nothing else (SEC-15).
+    frameOrigins: config.reviewMode ? [`http://127.0.0.1:${config.port}`, `http://127.0.0.1:${config.previewPort}`] : [],
+    // The review page is shown inside the app page: framable by the app origin only, and it may frame only the live app and the preview.
+    // The undo and redo bar page: framable by the app origin only, and it frames nothing.
+    barFrame: { ancestors: [`http://127.0.0.1:${config.port}`, `http://localhost:${config.port}`] },
+    reviewFrame: config.reviewMode
+      ? { ancestors: [`http://127.0.0.1:${config.port}`, `http://localhost:${config.port}`], frameSrc: [`http://127.0.0.1:${config.port}`, `http://127.0.0.1:${config.previewPort}`] }
+      : undefined,
     routes: {
-      ...createConsoleController({ appDir, app, ledger, changes, ai, demo }),
+      ...createConsoleController({
+        appDir,
+        app,
+        ledger,
+        changes,
+        ai: describeAi,
+        demo,
+        reviewMode: config.reviewMode,
+        liveUrl: `http://127.0.0.1:${config.port}/`,
+        // Undo, redo and restore are verified by the same verifier and swapped in by the same promotion code as a change.
+        applyPlan: (plan) =>
+          applyVersion({
+            appDir,
+            workspacesDir,
+            plan,
+            app: control,
+            healthTimeoutMs: Math.max(config.verifyTimeoutMs, 10_000),
+            log: (line) => app.logs.push(line),
+            verify: (ws) => verifyWorkspace({ dir: ws.dir, timeoutMs: config.verifyTimeoutMs, settleMs: verifySettleMs, consolePort: config.consolePort }),
+          }),
+      }),
       ...changeRoutes,
+      // The Models tab. Console origin only. Not offered when a stand-in AI is used (demo mode), because the profiles would do nothing.
+      ...(providerOverride ? {} : createModelsController({ store: profiles, ledger, changes, baseUrlOverride: aiBaseUrl, retryDelayMs: aiRetryDelayMs })),
     },
   });
 
+  // The three yes/no flags the loader polls (MVP PRD section 19). Only booleans: nothing about the change or the history.
+  // The version list is cached for a second, because every open page asks every two seconds.
+  /** @type {{ at: number, versions: import('./models/versions.js').Version[] }} */
+  let versionCache = { at: 0, versions: [] };
+  const getFlags = async () => {
+    if (Date.now() - versionCache.at > 1000) versionCache = { at: Date.now(), versions: await listVersions(appDir) };
+    const pending = changes.review !== null;
+    const quiet = changes.activeId === null && !pending; // nothing to undo or redo while a change runs or waits for review
+    return { pending, undoable: quiet && undoableVersion(versionCache.versions) !== null, redoable: quiet && redoableVersion(versionCache.versions) !== null };
+  };
+
   // Submit, cancel and progress. Nothing else may ever be added to this table.
-  const appApi = createAppApi({ port: config.port, consolePort: config.consolePort, routes: changeRoutes, banner: demo?.banner });
+  const appApi = createAppApi({ port: config.port, consolePort: config.consolePort, routes: changeRoutes, banner: demo?.banner, reviewLoader, getFlags });
 
   const server = http.createServer(createFrontHandler({ appApi, proxy }));
   const consoleServer = http.createServer((req, res) => void consoleApi.handle(req, res));
@@ -111,8 +174,12 @@ export async function startSupervisor({ config, root, appPort = config.port + 1,
     changes,
     ledger,
     hub,
-    ai,
+    profiles,
+    get ai() {
+      return describeAi();
+    },
     async close() {
+      await changes.shutdown(); // a change waiting for review is discarded and its preview stopped
       await app.stop();
       for (const srv of [server, consoleServer]) {
         srv.closeAllConnections();
@@ -129,7 +196,8 @@ if (isMain) {
   const sup = await startSupervisor({ config, root });
   console.log(`Evolv running at http://127.0.0.1:${config.port}`);
   // Shown so a wrong AI_BASE_URL is noticed before any request is sent. Never the key.
-  console.log(`AI provider: ${sup.ai.provider}${sup.ai.model ? `, model ${sup.ai.model}` : ''}${sup.ai.host ? `, requests go to ${sup.ai.host}` : ''}`);
+  const ai = sup.ai;
+  console.log(`AI provider: ${ai.provider}${ai.model ? `, model ${ai.model}` : ''}${ai.host ? `, requests go to ${ai.host}` : ''}`);
   console.log(`Recovery console (signed-in link, keep it private): http://127.0.0.1:${config.consolePort}/#key=${sup.consoleKey}`);
   console.log('Later, run "npm run console" to open it again.');
   let closing = false;

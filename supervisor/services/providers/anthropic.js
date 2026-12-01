@@ -54,7 +54,7 @@ export class AnthropicProvider {
    */
   async complete({ system, messages, tools, signal }) {
     this.assertReady();
-    const body = JSON.stringify({ model: this.model, max_tokens: this.maxTokens, system, tools, messages });
+    const body = JSON.stringify({ model: this.model, max_tokens: this.maxTokens, system, ...(tools?.length ? { tools } : {}), messages });
     const estimatedInputTokens = estimateTokens(body);
     const cancelled = () => new ProviderError('The AI call was cancelled.', { aborted: true, estimatedInputTokens });
     const url = `${this.baseUrl}/v1/messages`;

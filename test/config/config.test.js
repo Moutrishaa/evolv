@@ -110,3 +110,37 @@ test('the API key is never visible when the config is printed or serialised', ()
   assert.ok(!JSON.stringify(Object.entries(c)).includes('sk-super-secret'));
   assert.ok(!String(Object.keys(c)).includes('apiKey'));
 });
+
+// ---------- Review mode (MVP PRD section 17) ----------
+test('review mode is on by default, and REVIEW_MODE is exactly on or off', () => {
+  assert.equal(loadConfig({ envText: '', env: {} }).reviewMode, true);
+  assert.equal(loadConfig({ envText: 'REVIEW_MODE=on', env: {} }).reviewMode, true);
+  assert.equal(loadConfig({ envText: 'REVIEW_MODE=off', env: {} }).reviewMode, false);
+  assert.equal(loadConfig({ envText: 'REVIEW_MODE=on', env: { REVIEW_MODE: 'off' } }).reviewMode, false, 'the real environment wins');
+  for (const bad of ['true', 'false', '0', '1', 'ON', 'Off', 'yes', 'off;on', ' ']) {
+    if (bad.trim() === '') continue;
+    assert.throws(() => loadConfig({ envText: `REVIEW_MODE=${bad}`, env: {} }), /REVIEW_MODE/, bad);
+  }
+});
+
+test('the preview port defaults to PORT+3, can be set, and may not collide with the other ports', () => {
+  assert.equal(loadConfig({ envText: '', env: {} }).previewPort, 3003);
+  assert.equal(loadConfig({ envText: 'PORT=4000', env: {} }).previewPort, 4003);
+  assert.equal(loadConfig({ envText: 'PREVIEW_PORT=5556', env: {} }).previewPort, 5556);
+  assert.throws(() => loadConfig({ envText: 'PREVIEW_PORT=3000', env: {} }), /PREVIEW_PORT/);
+  assert.throws(() => loadConfig({ envText: 'PREVIEW_PORT=3001', env: {} }), /PREVIEW_PORT/);
+  assert.throws(() => loadConfig({ envText: 'PREVIEW_PORT=3002', env: {} }), /PREVIEW_PORT/);
+  assert.throws(() => loadConfig({ envText: 'CONSOLE_PORT=3003', env: {} }), /PREVIEW_PORT/, 'a console on the default preview port is a clash');
+  assert.throws(() => loadConfig({ envText: 'PREVIEW_PORT=abc', env: {} }), /PREVIEW_PORT/);
+  assert.equal(loadConfig({ envText: 'CONSOLE_PORT=3003\nPREVIEW_PORT=3010', env: {} }).previewPort, 3010);
+});
+
+test('automatic repair is on by default, and AUTO_REPAIR is exactly on or off', () => {
+  assert.equal(loadConfig({ envText: '', env: {} }).autoRepair, true);
+  assert.equal(loadConfig({ envText: 'AUTO_REPAIR=on', env: {} }).autoRepair, true);
+  assert.equal(loadConfig({ envText: 'AUTO_REPAIR=off', env: {} }).autoRepair, false);
+  assert.equal(loadConfig({ envText: 'AUTO_REPAIR=on', env: { AUTO_REPAIR: 'off' } }).autoRepair, false, 'the real environment wins');
+  for (const bad of ['yes', 'true', '1', 'ON', 'maybe']) {
+    assert.throws(() => loadConfig({ envText: `AUTO_REPAIR=${bad}`, env: {} }), /AUTO_REPAIR/, bad);
+  }
+});

@@ -25,7 +25,7 @@ export async function getFreePort() {
 export async function getConsolePortFor(port) {
   for (;;) {
     const p = await getFreePort();
-    if (p !== port && p !== port + 1) return p;
+    if (p !== port && p !== port + 1 && p !== port + 3) return p; // port + 3 is the default preview port
   }
 }
 

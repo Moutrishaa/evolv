@@ -21,15 +21,18 @@ function removeDir(dir) {
 }
 
 /**
- * @param {{ appDir: string, workspacesDir: string, id: string }} o
+ * @param {{ appDir: string, workspacesDir: string, id: string, ref?: string }} o
+ *   ref: HEAD (the live version, the default) or the full hash of a saved commit, such as an
+ *   undo that is about to be verified. Nothing else is accepted.
  */
-export async function createWorkspace({ appDir, workspacesDir, id }) {
+export async function createWorkspace({ appDir, workspacesDir, id, ref = 'HEAD' }) {
   if (typeof id !== 'string' || !ID_RE.test(id)) throw new Error('Invalid workspace id.');
+  if (typeof ref !== 'string' || !/^(HEAD|[0-9a-f]{40})$/.test(ref)) throw new Error('Invalid workspace version.');
   fs.mkdirSync(workspacesDir, { recursive: true });
   const dir = path.join(workspacesDir, id);
-  // From the saved version (HEAD), so uncommitted edits and data/ never come along.
-  const base = (await git(appDir, ['rev-parse', 'HEAD'])).trim();
-  await git(appDir, ['worktree', 'add', '--detach', '--quiet', dir, 'HEAD']);
+  // From a saved version (HEAD by default), so uncommitted edits and data/ never come along.
+  const base = (await git(appDir, ['rev-parse', `${ref}^{commit}`])).trim();
+  await git(appDir, ['worktree', 'add', '--detach', '--quiet', dir, base]);
 
   return {
     id,

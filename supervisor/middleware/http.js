@@ -22,9 +22,11 @@ export function isConsolePath(rawUrl) {
   return p === '/_evolv' || p.startsWith('/_evolv/');
 }
 
-/** @param {import('node:http').ServerResponse} res @param {number} status @param {Record<string,string>} headers @param {string|Buffer} [body] */
+/** @param {import('node:http').ServerResponse} res @param {number} status @param {Record<string,string|null>} headers @param {string|Buffer} [body] */
 export function send(res, status, headers, body) {
-  res.writeHead(status, { ...SECURITY_HEADERS, ...headers });
+  // A header given as null is removed from the defaults (only the review page uses this, to drop X-Frame-Options).
+  const all = Object.entries({ ...SECURITY_HEADERS, ...headers }).filter(([, v]) => v !== null);
+  res.writeHead(status, Object.fromEntries(all));
   res.end(body);
 }
 /** @param {import('node:http').ServerResponse} res @param {number} status @param {unknown} body */
@@ -97,6 +99,43 @@ export function failFrom(err, res) {
   if (res.headersSent) return void res.destroy();
   if (e && e.expose === true) return fail(res, e.httpStatus ?? 500, e.code ?? 'internal_error', e.message);
   fail(res, 500, 'internal_error', 'Something went wrong in the supervisor.');
+}
+
+/**
+ * The strict policy with permission to frame exactly these origins, and nothing else. Used for the console
+ * page only, so it can show the live app and a preview side by side (MVP PRD section 17, SEC-15).
+ * Every origin must be a plain http://127.0.0.1:<port>, so a wildcard or another host can never get in.
+ * @param {string} csp @param {string[]} origins
+ */
+export function withFrameSrc(csp, origins) {
+  if (origins.length === 0) return csp;
+  for (const o of origins) if (!/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(o)) throw new Error('Only http://127.0.0.1:<port> may be framed.');
+  return csp.replace("frame-ancestors 'none'", `frame-src ${origins.join(' ')}; frame-ancestors 'none'`);
+}
+
+/**
+ * The policy for the review page, which the owner's app page shows in an iframe (MVP PRD section 18).
+ * It may be framed ONLY by the app origin, and it may frame ONLY the live app and the preview.
+ * Origins are checked here so a wildcard or another host can never get in.
+ * @param {{ ancestors: string[], frameSrc: string[] }} o
+ */
+export function reviewFrameCsp({ ancestors, frameSrc }) {
+  const okAncestor = /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/;
+  const okFrame = /^http:\/\/127\.0\.0\.1:\d{1,5}$/;
+  if (ancestors.length === 0 || !ancestors.every((o) => okAncestor.test(o))) throw new Error('The review page may only be framed by http://127.0.0.1:<port> or http://localhost:<port>.');
+  if (frameSrc.length === 0 || !frameSrc.every((o) => okFrame.test(o))) throw new Error('The review page may only frame http://127.0.0.1:<port>.');
+  return `default-src 'self'; frame-src ${frameSrc.join(' ')}; frame-ancestors ${ancestors.join(' ')}; base-uri 'none'; form-action 'none'`;
+}
+
+/**
+ * The policy for the undo and redo bar page, which the owner's app page shows in a small iframe (MVP PRD section 19).
+ * It may be framed ONLY by the app origin, and it frames nothing itself.
+ * @param {{ ancestors: string[] }} o
+ */
+export function barFrameCsp({ ancestors }) {
+  const okAncestor = /^http:\/\/(127\.0\.0\.1|localhost):\d{1,5}$/;
+  if (ancestors.length === 0 || !ancestors.every((o) => okAncestor.test(o))) throw new Error('The undo bar may only be framed by http://127.0.0.1:<port> or http://localhost:<port>.');
+  return `default-src 'self'; frame-ancestors ${ancestors.join(' ')}; base-uri 'none'; form-action 'none'`;
 }
 
 /** @param {number} port */

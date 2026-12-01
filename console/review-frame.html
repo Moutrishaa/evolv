@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Review a change</title>
+  <link rel="stylesheet" href="/review-frame.css">
+</head>
+<body>
+  <section id="rf-login" hidden>
+    <h1>Sign in needed</h1>
+    <p>This browser has not been signed in to the Evolv recovery console yet, so it cannot show or decide on this change.</p>
+    <p>In the Evolv folder, run <code>npm run console</code>. It opens a signed-in link, and this browser stays signed in afterwards. Then come back to your app.</p>
+    <p>Open your app at <code>http://127.0.0.1:3000</code> (not <code>localhost</code>), so that it shares that sign-in.</p>
+  </section>
+
+  <main id="rf-main">
+    <header>
+      <div>
+        <h1 id="rf-title">A change is ready</h1>
+        <p id="rf-request"></p>
+      </div>
+      <button type="button" id="rf-hide" title="Close this for now. The change keeps waiting.">Decide later</button>
+    </header>
+    <p id="rf-idle" hidden></p>
+    <p id="rf-expires"></p>
+    <ul id="rf-files"></ul>
+
+    <div id="compare">
+      <p class="compare-labels"><span>Before: your app now</span><span>After: with this change</span></p>
+      <div id="compare-stage">
+        <iframe id="frame-live" title="Your app as it is now" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
+        <iframe id="frame-new" title="Your app with this change" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
+        <div id="compare-divider"></div>
+      </div>
+      <label class="compare-slide">Drag to compare
+        <input type="range" id="compare-range" min="0" max="100" step="1" value="50">
+      </label>
+    </div>
+
+    <p id="rf-message" role="status" hidden></p>
+    <div id="rf-actions">
+      <button type="button" id="rf-accept" disabled>Accept and put it live</button>
+      <button type="button" id="rf-reject">Reject</button>
+    </div>
+    <p class="note">The preview starts with no saved data, so it shows how the app looks and behaves, not your own data.</p>
+
+    <details>
+      <summary>The code changes</summary>
+      <p id="rf-diff-note" hidden></p>
+      <pre id="rf-diff"></pre>
+    </details>
+  </main>
+
+  <script src="/review-frame.js"></script>
+</body>
+</html>
