@@ -6,7 +6,6 @@
   const els = {
     list: document.getElementById('models-list'),
     message: document.getElementById('models-message'),
-    add: document.getElementById('model-add'),
     form: document.getElementById('model-form'),
     formTitle: document.getElementById('model-form-title'),
     name: document.getElementById('model-name'),
@@ -15,6 +14,7 @@
     url: document.getElementById('model-url'),
     model: document.getElementById('model-model'),
     key: document.getElementById('model-key'),
+    keyFlag: document.getElementById('model-key-flag'),
     keyHelp: document.getElementById('model-key-help'),
     clearRow: document.getElementById('model-clear-row'),
     clear: document.getElementById('model-clear'),
@@ -23,7 +23,9 @@
   };
   const PROVIDER_LABELS = { anthropic: 'Anthropic', openai: 'OpenAI-compatible' };
   let editingId = null; // the profile being edited, or null when adding
-  let formOpen = false;
+  let editingProfile = null; // the same profile as the server sent it, to know whether its saved key still applies
+  // A key is optional only for a server on this computer (PRD section 16): the address must be exactly one of these hosts.
+  const LOCAL_ADDRESS = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d{1,5})?(\/|$)/i;
   let busy = false;
   let shown = ''; // what the list currently shows, to redraw only on a change
 
@@ -57,36 +59,67 @@
   }
   const problemText = (r) => (r.body && r.body.error && r.body.error.message) || 'That did not work (error ' + r.status + ').';
 
+  /** Marks the API key as required (*) or optional, depending on what is selected. Display only: the server decides. */
+  function syncKeyFlag() {
+    const openai = els.provider.value === 'openai';
+    const address = openai ? els.url.value.trim() : '';
+    const local = openai && LOCAL_ADDRESS.test(address);
+    const p = editingProfile;
+    // A saved key is never sent to a new place without typing it again, so a changed provider or address needs one.
+    const moved = Boolean(p) && (els.provider.value !== p.provider || address !== (p.baseUrl || ''));
+    let text = '*';
+    let kind = 'req';
+    if (p && p.keySet && !moved) {
+      text = '(optional: leave blank to keep the saved key)';
+      kind = 'opt';
+    } else if (local) {
+      text = '(optional for a server on this computer)';
+      kind = 'opt';
+    }
+    els.keyFlag.textContent = text;
+    els.keyFlag.className = kind;
+    els.key.required = kind === 'req';
+  }
+
   function syncForm() {
     const openai = els.provider.value === 'openai';
     els.urlRow.hidden = !openai;
+    syncKeyFlag();
   }
 
-  function closeForm() {
-    formOpen = false;
+  /** Back to "Add a model" with empty fields. The form is always on screen, so there is nothing to close. */
+  function resetForm() {
     editingId = null;
-    els.form.hidden = true;
+    editingProfile = null;
+    els.formTitle.textContent = 'Add a model';
+    els.name.value = '';
+    els.provider.value = 'anthropic';
+    els.url.value = '';
+    els.model.value = '';
     els.key.value = ''; // never leave a typed key sitting in the page
-    els.add.disabled = busy;
+    els.clear.checked = false;
+    els.clearRow.hidden = true;
+    els.keyHelp.textContent = 'Paste the key from your AI provider. It is stored only on this computer, and never shown again. (A key is optional for a server on this computer.)';
+    syncForm();
   }
 
+  /** Loads a saved model into the same form and brings the form into view. */
   function openForm(profile) {
-    formOpen = true;
-    editingId = profile ? profile.id : null;
-    els.form.hidden = false;
-    els.formTitle.textContent = profile ? 'Edit ' + profile.name : 'Add a model';
-    els.name.value = profile ? profile.name : '';
-    els.provider.value = profile ? profile.provider : 'anthropic';
-    els.url.value = profile && profile.baseUrl ? profile.baseUrl : '';
-    els.model.value = profile ? profile.model : '';
+    editingId = profile.id;
+    editingProfile = profile;
+    els.formTitle.textContent = 'Edit ' + profile.name;
+    els.name.value = profile.name;
+    els.provider.value = profile.provider;
+    els.url.value = profile.baseUrl ? profile.baseUrl : '';
+    els.model.value = profile.model;
     els.key.value = '';
     els.clear.checked = false;
-    els.clearRow.hidden = !(profile && profile.keySet);
-    els.keyHelp.textContent = profile && profile.keySet
+    els.clearRow.hidden = !profile.keySet;
+    els.keyHelp.textContent = profile.keySet
       ? 'A key is saved (ends in ' + (profile.keyHint || '...') + '). Leave this blank to keep it. If you change the provider or the address you must type the key again.'
       : 'Paste the key from your AI provider. It is stored only on this computer, and never shown again. (A key is optional for a server on this computer.)';
-    els.add.disabled = true;
     syncForm();
+    if (typeof els.form.scrollIntoView === 'function') els.form.scrollIntoView({ block: 'start' });
     els.name.focus();
   }
 
@@ -137,6 +170,7 @@
     if (key === shown) return;
     shown = key;
     els.list.replaceChildren(...data.profiles.map(row));
+    if (editingId && !data.profiles.some((p) => p.id === editingId)) resetForm(); // the model being edited was removed
     if (data.problem) say(data.problem, true);
   }
 
@@ -166,8 +200,8 @@
   }
 
   els.provider.addEventListener('change', syncForm);
-  els.add.addEventListener('click', () => openForm(null));
-  els.cancel.addEventListener('click', closeForm);
+  els.url.addEventListener('input', syncKeyFlag);
+  els.cancel.addEventListener('click', resetForm);
   els.form.addEventListener('submit', async (event) => {
     event.preventDefault();
     if (busy) return;
@@ -184,7 +218,7 @@
     els.key.value = ''; // whatever happened, the typed key is not kept
     shown = '';
     if (r.ok) {
-      closeForm();
+      resetForm();
       say(wasEditing ? 'Saved.' : 'Added. Press "Make active" to use it for new changes.');
     } else {
       say(problemText(r), true);
@@ -198,15 +232,16 @@
     if (r.status === 401) throw new LoginNeeded();
     if (r.status === 404) {
       say('The Models tab is not available in this mode.', true);
-      els.add.disabled = true;
+      els.save.disabled = true;
       return;
     }
     if (!r.ok) {
       say(problemText(r), true);
       return;
     }
-    els.add.disabled = busy || formOpen || Boolean(r.body.problem);
+    els.save.disabled = busy || Boolean(r.body.problem);
     render(r.body);
   };
   const refreshModels = globalThis.refreshModels;
+  resetForm(); // the form starts in "Add a model" mode
 })();

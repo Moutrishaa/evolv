@@ -28,19 +28,52 @@
 
   <main id="main-content">
     <section id="tab-status" aria-label="Status">
-      <dl id="status-list"></dl>
+      <div id="dash-health" class="health warn">
+        <span class="health-light" aria-hidden="true"></span>
+        <div class="health-text">
+          <h2 id="dash-health-title">Checking your app...</h2>
+          <p id="dash-health-sub"></p>
+          <p id="dash-health-help" hidden></p>
+          <button type="button" id="dash-open-history" hidden>Open History</button>
+        </div>
+      </div>
+      <div id="dash-notice" class="notice" role="status" hidden><strong>Notice</strong><p id="dash-notice-text"></p></div>
+      <dl id="dash-change"></dl>
+      <div class="cards">
+        <article class="card">
+          <h3>Token budget</h3>
+          <progress id="dash-budget-bar" class="meter ok" max="1" value="0"></progress>
+          <p id="dash-budget-text"></p>
+          <p id="dash-budget-note" class="muted"></p>
+        </article>
+        <article class="card">
+          <h3>AI model in use</h3>
+          <p id="dash-ai-model"></p>
+          <p id="dash-ai-host" class="muted"></p>
+          <button type="button" id="dash-open-models">Manage models</button>
+        </article>
+      </div>
+      <details id="status-details">
+        <summary>All details</summary>
+        <dl id="status-list"></dl>
+      </details>
       <p id="status-error" role="alert" hidden></p>
     </section>
     <section id="tab-history" aria-label="History" hidden>
       <div id="history-actions">
         <button type="button" id="history-undo" disabled>Undo</button>
         <button type="button" id="history-redo" disabled>Redo</button>
+        <button type="button" id="history-clear" disabled title="Hides older versions in this browser. Nothing is deleted.">Clear history</button>
       </div>
       <p id="history-message" role="status" hidden></p>
       <ol id="history-list"></ol>
-      <h2 id="diff-title" hidden></h2>
-      <p id="diff-note" hidden></p>
-      <pre id="diff-view" hidden></pre>
+      <p id="history-hidden-note"><button type="button" id="history-show-hidden" class="link-button" hidden></button></p>
+      <details id="diff-raw" hidden>
+        <summary>Raw text of the last changes you opened</summary>
+        <h2 id="diff-title" hidden></h2>
+        <p id="diff-note" hidden></p>
+        <pre id="diff-view" hidden></pre>
+      </details>
     </section>
     <section id="tab-review" aria-label="Review" hidden>
       <h2 id="review-title"></h2>
@@ -71,27 +104,32 @@
     <section id="tab-models" aria-label="Models" hidden>
       <p id="models-note">Choose which AI model writes your changes. You can save several (Anthropic, or any OpenAI-compatible service such as OpenAI, Groq or a server on this computer) and switch between them. The one marked "In use" is used for the next change. Keys are stored only on this computer and are never shown again.</p>
       <p id="models-message" role="status" hidden></p>
-      <ul id="models-list"></ul>
-      <button type="button" id="model-add">Add a model</button>
-      <form id="model-form" autocomplete="off" hidden>
+      <form id="model-form" autocomplete="off">
         <h2 id="model-form-title">Add a model</h2>
-        <label>Name <input id="model-name" type="text" maxlength="60" required></label>
-        <label>Provider
-          <select id="model-provider">
-            <option value="anthropic">Anthropic</option>
-            <option value="openai">OpenAI-compatible (OpenAI, Groq, a local server...)</option>
-          </select>
-        </label>
-        <label id="model-url-row" hidden>Address <input id="model-url" type="text" maxlength="300" placeholder="https://api.groq.com/openai/v1 (blank means OpenAI)"></label>
-        <label>Model <input id="model-model" type="text" maxlength="100" required placeholder="for example claude-sonnet-5-5"></label>
-        <label>API key <input id="model-key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false"></label>
+        <p class="legend"><span class="req">*</span> required. Everything else is optional.</p>
+        <div class="form-grid">
+          <label><span class="lbl">Name <span class="req">*</span></span> <input id="model-name" type="text" maxlength="60" required></label>
+          <label><span class="lbl">Provider <span class="req">*</span></span>
+            <select id="model-provider">
+              <option value="anthropic">Anthropic</option>
+              <option value="openai">OpenAI-compatible (OpenAI, Groq, a local server...)</option>
+            </select>
+          </label>
+          <label id="model-url-row" class="wide" hidden><span class="lbl">Address <span class="opt">(optional: blank means OpenAI)</span></span> <input id="model-url" type="text" maxlength="300" placeholder="https://api.groq.com/openai/v1"></label>
+          <label><span class="lbl">Model <span class="req">*</span></span> <input id="model-model" type="text" maxlength="100" required placeholder="for example claude-sonnet-5-5"></label>
+          <label><span class="lbl">API key <span id="model-key-flag" class="req">*</span></span> <input id="model-key" type="password" maxlength="512" autocomplete="new-password" spellcheck="false"></label>
+        </div>
         <p id="model-key-help"></p>
-        <label id="model-clear-row" hidden><input id="model-clear" type="checkbox"> Remove the saved key</label>
-        <div class="form-buttons">
-          <button type="submit" id="model-save">Save</button>
-          <button type="button" id="model-cancel">Cancel</button>
+        <div class="form-footer">
+          <label id="model-clear-row" hidden><input id="model-clear" type="checkbox"> Remove the saved key</label>
+          <div class="form-buttons">
+            <button type="submit" id="model-save">Save</button>
+            <button type="button" id="model-cancel">Cancel</button>
+          </div>
         </div>
       </form>
+      <h2 class="list-title">Your models</h2>
+      <ul id="models-list"></ul>
     </section>
     <section id="tab-logs" aria-label="Logs" hidden>
       <pre id="log-view"></pre>

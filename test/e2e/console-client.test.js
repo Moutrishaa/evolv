@@ -140,3 +140,143 @@ test('no Cancel button when nothing is running, and a disabled one once the chan
   assert.ok(button);
   assert.equal(button.disabled, true, 'too late to cancel once promotion has begun');
 });
+
+// ---------- the Status dashboard ----------
+const MIN = 60 * 1000;
+const HOUR = 60 * MIN;
+
+async function dashboard(payload) {
+  const registry = {};
+  const mk = (tag = 'div') => ({
+    tag, children: [], listeners: {}, hidden: false, disabled: false, textContent: '', dataset: {}, title: '', attrs: {}, className: '', value: 0, max: 0,
+    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); },
+    async click() { for (const fn of this.listeners.click ?? []) await fn({}); },
+    append(...c) { this.children.push(...c); },
+    replaceChildren(...c) { this.children = c; },
+    setAttribute(k, v) { this.attrs[k] = v; },
+  });
+  const byId = (id) => (registry[id] ??= mk());
+  const nav = ['status', 'history', 'models', 'logs'].map((tab) => Object.assign(mk('button'), { dataset: { tab } }));
+  const text = (e) => (typeof e === 'string' ? e : [e.textContent, ...e.children.map(text)].join(' '));
+  const sandbox = {
+    document: { getElementById: byId, querySelectorAll: (q) => (q === 'nav button' ? nav : []), createElement: mk },
+    location: { hash: '', pathname: '/', search: '' },
+    history: { replaceState() {} },
+    localStorage: { getItem: () => KEY, setItem() {} },
+    fetch: async () => ({ ok: true, status: 200, json: async () => payload }),
+    setInterval: () => 0,
+    console,
+  };
+  vm.runInNewContext(source, sandbox);
+  await settle();
+  return { byId, text, nav };
+}
+const base = (over = {}) => ({
+  app: { state: 'running', pid: 1, port: 3001, uptimeMs: HOUR + 5 * MIN, restarts: 0, recentCrashes: 0 },
+  version: { current: 7, count: 7 },
+  budget: { used: 192000, total: 300000 },
+  notice: null, mode: 'normal', reviewMode: true, change: null, node: 'v26',
+  ai: { provider: 'openai', model: 'llama-3.3-70b', host: 'api.groq.com' },
+  ...over,
+});
+
+test('the dashboard says the app is running, which version, and how long it has been up', async () => {
+  const d = await dashboard(base());
+  assert.match(d.text(d.byId('dash-health-title')), /running/i);
+  assert.match(d.byId('dash-health').className, /\bok\b/);
+  const sub = d.text(d.byId('dash-health-sub'));
+  assert.match(sub, /version 7/i);
+  assert.match(sub, /1 h 5 min/);
+  assert.equal(d.byId('dash-health-help').hidden, true, 'no help needed while all is well');
+});
+
+test('after crashes or a stop the dashboard says so in red and points to History', async () => {
+  const stopped = await dashboard(base({ app: { state: 'failed', pid: null, port: 3001, uptimeMs: 0, restarts: 3, recentCrashes: 3 } }));
+  assert.match(stopped.text(stopped.byId('dash-health-title')), /stopped/i);
+  assert.match(stopped.byId('dash-health').className, /\bbad\b/);
+  assert.equal(stopped.byId('dash-health-help').hidden, false);
+  assert.match(stopped.text(stopped.byId('dash-health-help')), /history/i);
+  const idle = await dashboard(base({ app: { state: 'stopped', pid: null, port: 3001, uptimeMs: 0, restarts: 0, recentCrashes: 0 } }));
+  assert.match(idle.byId('dash-health').className, /\bbad\b/);
+});
+
+test('while the app restarts after a crash the dashboard shows amber', async () => {
+  const d = await dashboard(base({ app: { state: 'backoff', pid: null, port: 3001, uptimeMs: 0, restarts: 1, recentCrashes: 1 } }));
+  assert.match(d.text(d.byId('dash-health-title')), /restarting/i);
+  assert.match(d.byId('dash-health').className, /\bwarn\b/);
+});
+
+test('the open-History button on the dashboard switches to the History tab', async () => {
+  const d = await dashboard(base({ app: { state: 'failed', pid: null, port: 3001, uptimeMs: 0, restarts: 3, recentCrashes: 3 } }));
+  await d.byId('dash-open-history').click();
+  await settle();
+  assert.equal(d.byId('tab-history').hidden, false);
+});
+
+test('the budget card shows a bar and used / total with thousands separators', async () => {
+  const d = await dashboard(base());
+  const bar = d.byId('dash-budget-bar');
+  assert.equal(bar.value, 192000);
+  assert.equal(bar.max, 300000);
+  assert.match(d.text(d.byId('dash-budget-text')), /192,000 \/ 300,000/);
+  assert.match(d.text(d.byId('dash-budget-text')), /64%/);
+  assert.match(bar.className, /\bok\b/);
+});
+
+test('the budget bar turns amber at 80% and red when spent, and never divides by zero', async () => {
+  const amber = await dashboard(base({ budget: { used: 240000, total: 300000 } }));
+  assert.match(amber.byId('dash-budget-bar').className, /\bwarn\b/);
+  const red = await dashboard(base({ budget: { used: 300000, total: 300000 } }));
+  assert.match(red.byId('dash-budget-bar').className, /\bbad\b/);
+  const over = await dashboard(base({ budget: { used: 400000, total: 300000 } }));
+  assert.match(over.text(over.byId('dash-budget-text')), /100%/);
+  const zero = await dashboard(base({ budget: { used: 0, total: 0 } }));
+  assert.ok(!/NaN|Infinity/.test(zero.text(zero.byId('dash-budget-text'))));
+});
+
+test('the AI card shows the provider, model and host, and copes with none', async () => {
+  const d = await dashboard(base());
+  assert.match(d.text(d.byId('dash-ai-model')), /llama-3\.3-70b/);
+  assert.match(d.text(d.byId('dash-ai-model')), /openai/);
+  assert.equal(d.text(d.byId('dash-ai-host')).trim(), 'api.groq.com');
+  const none = await dashboard(base({ ai: undefined }));
+  assert.ok(none.text(none.byId('dash-ai-model')).length > 0, 'it still says something');
+  const demo = await dashboard(base({ ai: { provider: 'demo (scripted)', model: null, host: null } }));
+  assert.match(demo.text(demo.byId('dash-ai-model')), /demo/);
+});
+
+test('the notice card appears only when there is a notice, and shows it as text', async () => {
+  const msg = 'The new version did not start properly, so Evolv put version 6 back. <b>Nothing was lost.</b>';
+  const d = await dashboard(base({ notice: { kind: 'rolled_back', message: msg, at: '2026-12-01T10:00:00Z' } }));
+  assert.equal(d.byId('dash-notice').hidden, false);
+  assert.equal(d.byId('dash-notice-text').textContent, msg);
+  const none = await dashboard(base());
+  assert.equal(none.byId('dash-notice').hidden, true);
+});
+
+test('a damaged usage record is shown on the notice card too', async () => {
+  const d = await dashboard(base({ budget: { used: 0, total: 300000, problem: 'state/usage.json is damaged' } }));
+  assert.equal(d.byId('dash-notice').hidden, false);
+  assert.match(d.text(d.byId('dash-notice-text')), /usage\.json/);
+});
+
+test('a running change is shown in plain words with its Cancel button, outside the collapsed details', async () => {
+  const d = await dashboard(base({ change: { id: RUNNING_ID, phase: 'review' } }));
+  const t = d.text(d.byId('dash-change'));
+  assert.match(t, /waiting for your approval/i);
+  assert.ok(d.byId('dash-change').children.length > 0);
+  const idle = await dashboard(base());
+  assert.equal(idle.byId('dash-change').children.length, 0);
+});
+
+test('the full details list is still there for the rows the dashboard does not show', async () => {
+  const d = await dashboard(base());
+  const t = d.text(d.byId('status-list'));
+  for (const piece of ['Process id', 'Port', 'Restarts', 'Node', 'Review mode']) assert.ok(t.includes(piece), `missing ${piece}`);
+});
+
+test('the dashboard copes with an older server that sends little', async () => {
+  const d = await dashboard({ app: {}, version: {}, budget: {}, lines: [], change: null });
+  assert.ok(!/NaN|undefined|Infinity/.test(d.text(d.byId('dash-health-sub'))));
+  assert.ok(!/NaN|undefined|Infinity/.test(d.text(d.byId('dash-budget-text'))));
+});

@@ -73,8 +73,85 @@ async function cancelChange(id, button) {
   }
 }
 
-function renderStatus(s) {
-  statusList.replaceChildren();
+// ---------- Status dashboard ----------
+// The dashboard elements are in the page already; this only sets their text and state, so no markup is ever built
+// from server text. It must run BEFORE the details list is filled (see renderStatus).
+const dash = {
+  health: document.getElementById('dash-health'),
+  title: document.getElementById('dash-health-title'),
+  sub: document.getElementById('dash-health-sub'),
+  help: document.getElementById('dash-health-help'),
+  openHistory: document.getElementById('dash-open-history'),
+  notice: document.getElementById('dash-notice'),
+  noticeText: document.getElementById('dash-notice-text'),
+  change: document.getElementById('dash-change'),
+  bar: document.getElementById('dash-budget-bar'),
+  budgetText: document.getElementById('dash-budget-text'),
+  budgetNote: document.getElementById('dash-budget-note'),
+  aiModel: document.getElementById('dash-ai-model'),
+  aiHost: document.getElementById('dash-ai-host'),
+  openModels: document.getElementById('dash-open-models'),
+};
+dash.openHistory.addEventListener('click', () => selectTab('history'));
+dash.openModels.addEventListener('click', () => selectTab('models'));
+
+const HEALTH = {
+  running: ['ok', 'Your app is running'],
+  backoff: ['warn', 'Your app crashed and is restarting'],
+  failed: ['bad', 'Your app has stopped after repeated crashes'],
+  stopped: ['bad', 'Your app is stopped'],
+};
+
+/** 192000 -> "192,000". Written out by hand so it does not depend on the browser's language. @param {unknown} n */
+function fmtNum(n) {
+  return String(Math.round(Number(n) || 0)).replace(/\B(?=(\d{3})+(?!\d))/g, ',');
+}
+
+/** How long the app has been up, in plain words. @param {unknown} ms */
+function fmtUptime(ms) {
+  const minutes = Math.floor((Number(ms) || 0) / 60000);
+  if (minutes < 1) return 'less than a minute';
+  const hours = Math.floor(minutes / 60);
+  if (hours >= 24) return Math.floor(hours / 24) + ' d ' + (hours % 24) + ' h';
+  return hours > 0 ? hours + ' h ' + (minutes % 60) + ' min' : minutes + ' min';
+}
+
+function renderDashboard(s) {
+  const app = s.app || {};
+  const [level, title] = HEALTH[app.state] || ['warn', 'Checking your app...'];
+  dash.health.className = 'health ' + level;
+  dash.title.textContent = title;
+  const bits = [];
+  if (s.version && s.version.current !== null && s.version.current !== undefined) bits.push('Version ' + s.version.current);
+  if (app.state === 'running' && app.uptimeMs > 0) bits.push('up ' + fmtUptime(app.uptimeMs));
+  if (app.restarts > 0) bits.push(app.restarts + (app.restarts === 1 ? ' restart' : ' restarts'));
+  dash.sub.textContent = bits.join(' \u00b7 ');
+  dash.help.textContent = level === 'bad' ? 'Your app is not running. Open History to undo the last change or restore an earlier version.' : '';
+  dash.help.hidden = level !== 'bad';
+  dash.openHistory.hidden = level !== 'bad';
+
+  const b = s.budget || {};
+  const used = Number(b.used) || 0;
+  const total = Number(b.total) || 0;
+  const pct = total > 0 ? Math.min(100, Math.round((used / total) * 100)) : 0;
+  const spent = total > 0 && used >= total;
+  dash.bar.max = total > 0 ? total : 1;
+  dash.bar.value = Math.min(used, dash.bar.max);
+  dash.bar.className = 'meter ' + (spent ? 'bad' : pct >= 80 ? 'warn' : 'ok');
+  dash.budgetText.textContent = fmtNum(used) + ' / ' + fmtNum(total) + ' tokens (' + pct + '%)';
+  dash.budgetNote.textContent = spent ? 'The budget is spent. New changes are refused until you raise TOKEN_BUDGET in the .env file.' : '';
+
+  const ai = s.ai;
+  dash.aiModel.textContent = ai ? ai.provider + (ai.model ? ' \u00b7 ' + ai.model : '') : 'Not reported';
+  dash.aiHost.textContent = ai && ai.host ? ai.host : '';
+
+  const notes = [];
+  if (s.notice && s.notice.message) notes.push(s.notice.message);
+  if (b.problem) notes.push('Usage record problem: ' + b.problem);
+  dash.notice.hidden = notes.length === 0;
+  dash.noticeText.textContent = notes.join('\n');
+
+  dash.change.replaceChildren();
   if (s.change) {
     const dt = document.createElement('dt');
     dt.textContent = 'Change in progress';
@@ -87,8 +164,13 @@ function renderStatus(s) {
     if (cancel.disabled) cancel.title = 'It is too late to cancel: the change is being put live.';
     cancel.addEventListener('click', () => cancelChange(s.change.id, cancel));
     dd.append(' ', cancel);
-    statusList.append(dt, dd);
+    dash.change.append(dt, dd);
   }
+}
+
+function renderStatus(s) {
+  renderDashboard(s); // first: the details list below resets and refills the shared status rows
+  statusList.replaceChildren();
   const rows = [
     ['App', s.app.state],
     ['Process id', s.app.pid ?? 'none'],
@@ -123,6 +205,9 @@ const historyMessage = document.getElementById('history-message');
 const diffTitle = document.getElementById('diff-title');
 const diffNote = document.getElementById('diff-note');
 const diffView = document.getElementById('diff-view');
+const diffRaw = document.getElementById('diff-raw');
+const clearButton = document.getElementById('history-clear');
+const showHiddenButton = document.getElementById('history-show-hidden');
 let history_ = null; // the last version list the server sent
 let historyKey = ''; // to redraw only when it changed
 let busy = false; // an undo, redo or restore is running: nothing else may be sent
@@ -141,6 +226,7 @@ function syncButtons() {
   redoButton.disabled = busy || !h.redoable;
   redoButton.title = h.redoable ? `Brings back the change made in version ${h.redoable}.` : 'Redo is only available right after an undo.';
   for (const b of listButtons) b.disabled = busy || b.dataset.off === 'yes';
+  syncClear();
 }
 
 function button(label, onClick, { off = false, title = '' } = {}) {
@@ -156,9 +242,103 @@ function button(label, onClick, { off = false, title = '' } = {}) {
 
 const KIND_LABELS = { undo: 'Undo', redo: 'Redo', restore: 'Restore' };
 
+/** "5 minutes ago" for the last day, a date after that, nothing for a time that cannot be read. @param {string} iso @param {number} [now] */
+function relativeTime(iso, now = Date.now()) {
+  const t = Date.parse(iso);
+  if (Number.isNaN(t)) return '';
+  const seconds = Math.floor((now - t) / 1000);
+  if (seconds < 60) return 'just now'; // also a clock that is a little ahead
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return minutes + (minutes === 1 ? ' minute ago' : ' minutes ago');
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return hours + (hours === 1 ? ' hour ago' : ' hours ago');
+  return new Date(t).toLocaleDateString();
+}
+
+/**
+ * Cuts a unified diff into files. Lines stay plain text; the kind only decides the colour.
+ * A diff with no file header (or a cut-off one) still gives one entry.
+ * @param {string} raw
+ * @returns {{ name: string, added: number, removed: number, lines: { kind: string, text: string }[] }[]}
+ */
+function splitDiff(raw) {
+  const text = String(raw || '');
+  const files = [];
+  if (!text) return files;
+  const lines = text.split('\n');
+  if (lines[lines.length - 1] === '') lines.pop();
+  let cur = null;
+  let inHunk = false;
+  for (const line of lines) {
+    const m = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
+    if (m) {
+      cur = { name: m[2], added: 0, removed: 0, lines: [] };
+      files.push(cur);
+      inHunk = false;
+      continue;
+    }
+    if (!cur) {
+      cur = { name: 'Changes', added: 0, removed: 0, lines: [] };
+      files.push(cur);
+      inHunk = true; // no header: every line is a content line
+    }
+    let kind = 'ctx';
+    if (line.startsWith('@@')) { kind = 'hunk'; inHunk = true; }
+    else if (!inHunk || line.startsWith('\\')) kind = 'meta';
+    else if (line.startsWith('+')) { kind = 'add'; cur.added++; }
+    else if (line.startsWith('-')) { kind = 'del'; cur.removed++; }
+    cur.lines.push({ kind, text: line });
+  }
+  return files;
+}
+
+/** One file of a diff, as plain text lines. @param {ReturnType<typeof splitDiff>[number]} f */
+function fileDiffBlock(f) {
+  const block = document.createElement('div');
+  block.className = 'diff-file';
+  const head = document.createElement('div');
+  head.className = 'diff-file-head';
+  const name = document.createElement('span');
+  name.textContent = f.name;
+  const counts = document.createElement('span');
+  counts.className = 'diff-counts';
+  counts.textContent = '+' + f.added + ' -' + f.removed;
+  head.append(name, ' ', counts);
+  const body = document.createElement('div');
+  body.className = 'diff-lines';
+  body.append(...f.lines.map((l) => {
+    const line = document.createElement('span');
+    line.className = 'diff-line ' + l.kind;
+    line.textContent = l.text;
+    return line;
+  }));
+  block.append(head, body);
+  return block;
+}
+
+// Restore asks first: the first click arms it, a second click within a few seconds goes ahead.
+let armedRestore = null; // { btn, timer }
+function disarmRestore() {
+  if (!armedRestore) return;
+  clearTimeout(armedRestore.timer);
+  armedRestore.btn.textContent = 'Restore this version';
+  armedRestore = null;
+}
+function restoreClicked(btn, v) {
+  if (armedRestore && armedRestore.btn === btn) {
+    disarmRestore();
+    runOperation(`/versions/${v.id}/restore`);
+    return;
+  }
+  disarmRestore();
+  btn.textContent = 'Confirm restore';
+  armedRestore = { btn, timer: setTimeout(disarmRestore, 5000) };
+  say(`Restoring version ${v.id} creates a new version that looks like it. Nothing is lost: every version stays in History. Click "Confirm restore" to go ahead.`);
+}
+
 function versionRow(v, current) {
   const li = document.createElement('li');
-  li.className = v.id === current ? 'current' : '';
+  li.className = 'version-card' + (v.id === current ? ' current' : '');
   const head = document.createElement('div');
   head.className = 'version-head';
   const id = document.createElement('span');
@@ -171,47 +351,139 @@ function versionRow(v, current) {
     kind.textContent = KIND_LABELS[v.kind] || v.kind;
     head.append(kind);
   }
-  const summary = document.createElement('span');
-  summary.textContent = v.summary;
-  head.append(summary);
   if (v.id === current) {
     const now = document.createElement('span');
-    now.className = 'version-kind';
+    now.className = 'version-kind live';
     now.textContent = 'Live now';
     head.append(now);
   }
+  const when = new Date(v.time);
+  if (!Number.isNaN(when.getTime())) {
+    const time = document.createElement('span');
+    time.className = 'version-time';
+    time.textContent = relativeTime(v.time);
+    time.title = when.toLocaleString();
+    head.append(time);
+  }
   li.append(head);
 
+  const summary = document.createElement('p');
+  summary.className = 'version-summary';
+  summary.textContent = v.summary;
+  li.append(summary);
+
+  if (v.request && !v.kind) {
+    const request = document.createElement('p');
+    request.className = 'version-request';
+    request.textContent = `You asked: ${v.request}`;
+    li.append(request);
+  }
   const bits = [];
-  const when = new Date(v.time);
-  if (!Number.isNaN(when.getTime())) bits.push(when.toLocaleString());
-  if (v.request && !v.kind) bits.push(`You asked: ${v.request}`);
-  if (v.files && v.files.length) bits.push(`Changed: ${v.files.map((f) => f.path).join(', ')}`);
-  if (v.tokens > 0) bits.push(`${v.tokens} tokens`);
+  if (v.files && v.files.length) bits.push(v.files.length + (v.files.length === 1 ? ' file' : ' files'));
+  if (v.tokens > 0) bits.push(fmtNum(v.tokens) + ' tokens');
   if (bits.length) {
-    const detail = document.createElement('div');
+    const detail = document.createElement('p');
     detail.className = 'version-detail';
-    detail.textContent = bits.join('  |  ');
+    detail.textContent = bits.join(' \u00b7 ');
     li.append(detail);
   }
 
+  const holder = document.createElement('div');
+  holder.className = 'version-diff';
+  holder.hidden = true;
+  const showButton = button('Show changes', () => toggleDiff(v.id, showButton, holder));
+  const restoreButton = button('Restore this version', () => restoreClicked(restoreButton, v), { off: v.id === current, title: v.id === current ? 'This is the version that is live now.' : 'Make your app look like this version again.' });
   const row = document.createElement('div');
   row.className = 'version-buttons';
-  row.append(
-    button('Show changes', () => showDiff(v.id)),
-    button('Restore this version', () => runOperation(`/versions/${v.id}/restore`), { off: v.id === current, title: v.id === current ? 'This is the version that is live now.' : 'Make your app look like this version again.' }),
-  );
-  li.append(row);
+  row.append(showButton, restoreButton);
+  li.append(row, holder);
   return li;
 }
 
+// ---------- Clear history: hides older versions in this browser only; nothing is deleted ----------
+// What is stored is one number, the live version at the time of the clear. Versions below it are hidden.
+const HIDDEN_KEY = 'evolv_history_hidden';
+let hiddenBefore = readHiddenBefore();
+let showHidden = false;
+let clearArmed = false;
+let clearTimer = null;
+
+function readHiddenBefore() {
+  try {
+    const v = localStorage.getItem(HIDDEN_KEY);
+    return typeof v === 'string' && /^\d{1,9}$/.test(v) ? Number(v) : 0;
+  } catch {
+    return 0; // storage unavailable: nothing is hidden
+  }
+}
+
+/** Where the cutoff really is for this list: a stale cutoff (for example after a factory reset) is ignored. */
+function cutoffFor(h) {
+  return hiddenBefore <= h.current ? hiddenBefore : 0;
+}
+
+function hiddenCountFor(h) {
+  const cut = cutoffFor(h);
+  return h.versions.filter((v) => v.id < cut && v.id !== h.current).length;
+}
+
+function clearableCountFor(h) {
+  const cut = cutoffFor(h);
+  return h.versions.filter((v) => v.id < h.current && v.id >= cut).length;
+}
+
+function syncClear() {
+  const h = history_;
+  const n = h ? clearableCountFor(h) : 0;
+  clearButton.disabled = n === 0;
+  if (n === 0) clearArmed = false;
+  clearButton.textContent = n === 0 ? 'Nothing to clear' : clearArmed ? `Confirm: hide ${n} older ${n === 1 ? 'version' : 'versions'}` : 'Clear history';
+  const hiddenN = h ? hiddenCountFor(h) : 0;
+  showHiddenButton.hidden = hiddenN === 0;
+  showHiddenButton.textContent = showHidden ? 'Hide them again' : `Show hidden versions (${hiddenN})`;
+}
+
+function disarmClear() {
+  clearArmed = false;
+  if (clearTimer) clearTimeout(clearTimer);
+  clearTimer = null;
+}
+
+function clearClicked() {
+  if (!history_) return;
+  const n = clearableCountFor(history_);
+  if (n === 0) return;
+  if (!clearArmed) {
+    clearArmed = true;
+    clearTimer = setTimeout(() => { disarmClear(); syncClear(); }, 5000);
+    syncClear();
+    return;
+  }
+  disarmClear();
+  hiddenBefore = history_.current;
+  showHidden = false;
+  try { localStorage.setItem(HIDDEN_KEY, String(hiddenBefore)); } catch { /* it still works until the page is reloaded */ }
+  historyKey = '';
+  renderHistory(history_);
+  say(`Hid ${n} older ${n === 1 ? 'version' : 'versions'} in this browser. Nothing was deleted: they are still saved, and "Show hidden versions" brings them back.`);
+}
+clearButton.addEventListener('click', clearClicked);
+showHiddenButton.addEventListener('click', () => {
+  showHidden = !showHidden;
+  historyKey = '';
+  renderHistory(history_);
+});
+
 function renderHistory(h) {
-  const key = JSON.stringify(h);
+  const cut = cutoffFor(h);
+  const key = JSON.stringify([h, cut, showHidden]);
   if (key === historyKey) return syncButtons();
   historyKey = key;
   history_ = h;
   listButtons = [];
-  historyList.replaceChildren(...h.versions.map((v) => versionRow(v, h.current)));
+  disarmRestore();
+  const visible = h.versions.filter((v) => showHidden || v.id >= cut || v.id === h.current);
+  historyList.replaceChildren(...visible.map((v) => versionRow(v, h.current)));
   syncButtons();
 }
 
@@ -242,15 +514,39 @@ async function runOperation(path) {
   await refresh();
 }
 
-async function showDiff(id) {
+/** Opens or closes the changes of one version under its card. */
+async function toggleDiff(id, showButton, holder) {
+  if (!holder.hidden) {
+    holder.hidden = true;
+    showButton.textContent = 'Show changes';
+    return;
+  }
   try {
     const d = await getJson(`/versions/${id}/diff`);
+    const files = splitDiff(d.diff);
+    const kids = files.map(fileDiffBlock);
+    if (!kids.length) {
+      const none = document.createElement('p');
+      none.textContent = '(this version changed no files)';
+      kids.push(none);
+    }
+    if (d.truncated) {
+      const note = document.createElement('p');
+      note.className = 'version-note';
+      note.textContent = 'This change is large, so only the first part is shown.';
+      kids.push(note);
+    }
+    holder.replaceChildren(...kids);
+    holder.hidden = false;
+    showButton.textContent = 'Hide changes';
+    // The raw text stays available for copying.
     diffTitle.textContent = `Changes in version ${id}`;
     diffTitle.hidden = false;
     diffNote.textContent = d.truncated ? 'This change is large, so only the first part is shown.' : '';
     diffNote.hidden = !d.truncated;
     diffView.textContent = d.diff || '(this version changed no files)';
     diffView.hidden = false;
+    diffRaw.hidden = false;
   } catch (err) {
     say(err instanceof LoginNeeded ? 'Sign in first, then try again.' : `Could not load the changes: ${err.message}`, true);
   }
