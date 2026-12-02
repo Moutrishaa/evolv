@@ -19,6 +19,9 @@ const el = {
   request: document.getElementById('rf-request'),
   expires: document.getElementById('rf-expires'),
   files: document.getElementById('rf-files'),
+  risk: document.getElementById('rf-risk'),
+  stage: document.getElementById('compare-stage'),
+  handle: document.getElementById('compare-handle'),
   idle: document.getElementById('rf-idle'),
   live: document.getElementById('frame-live'),
   next: document.getElementById('frame-new'),
@@ -104,8 +107,89 @@ function moveSlider() {
   pct = Math.min(100, Math.max(0, pct));
   el.next.style.clipPath = 'inset(0 0 0 ' + pct + '%)';
   el.divider.style.left = pct + '%';
+  el.handle.setAttribute('aria-valuenow', String(Math.round(pct)));
 }
 el.range.addEventListener('input', moveSlider);
+
+// Dragging the labelled handle. Pointer capture keeps the drag going while the pointer is over the iframes.
+let dragging = false;
+function dragTo(clientX) {
+  const box = el.stage.getBoundingClientRect();
+  if (!box || !(box.width > 0)) return;
+  const pct = Math.round(Math.min(100, Math.max(0, ((clientX - box.left) / box.width) * 100)));
+  el.range.value = String(pct);
+  moveSlider();
+}
+el.handle.addEventListener('pointerdown', (ev) => {
+  dragging = true;
+  if (typeof ev.preventDefault === 'function') ev.preventDefault();
+  if (typeof el.handle.setPointerCapture === 'function') {
+    try { el.handle.setPointerCapture(ev.pointerId); } catch { /* the drag still works without capture */ }
+  }
+});
+el.handle.addEventListener('pointermove', (ev) => {
+  if (dragging) dragTo(Number(ev.clientX));
+});
+el.handle.addEventListener('keydown', (ev) => {
+  const now = Number.parseFloat(String(el.range.value)) || 0;
+  const next = { ArrowLeft: now - 5, ArrowDown: now - 5, ArrowRight: now + 5, ArrowUp: now + 5, Home: 0, End: 100 }[ev.key];
+  if (next === undefined) return;
+  if (typeof ev.preventDefault === 'function') ev.preventDefault();
+  el.range.value = String(Math.min(100, Math.max(0, next)));
+  moveSlider();
+});
+const endDrag = () => { dragging = false; };
+el.handle.addEventListener('pointerup', endDrag);
+el.handle.addEventListener('pointercancel', endDrag);
+
+// ---------- the risk hint ----------
+// A plain-words hint worked out from the file list the server already sent. It is a hint, not a verdict.
+/** @param {{path: string, status: string}[]} files */
+function describeRisk(files) {
+  const list = Array.isArray(files) ? files : [];
+  const count = (status) => list.filter((f) => f.status === status).length;
+  const lower = (f) => String(f.path).toLowerCase();
+  const added = count('added');
+  const deleted = count('deleted');
+  const edited = list.length - added - deleted;
+  const serverTouched = list.some((f) => lower(f) === 'server.js');
+  const configTouched = list.some((f) => lower(f) === 'evolv.json');
+  const newPage = list.some((f) => f.status === 'added' && lower(f).endsWith('.html'));
+  const notes = [];
+  if (serverTouched) notes.push('Changes server.js, which changes how the app runs.');
+  if (newPage) notes.push('Adds a new page.');
+  if (deleted > 0) notes.push(deleted === 1 ? 'Removes a file.' : 'Removes ' + deleted + ' files.');
+  if (configTouched) notes.push('Changes evolv.json, the list of pages Evolv checks.');
+  let level = 'low';
+  let label = 'Small change';
+  if (serverTouched) { level = 'high'; label = 'Look closely'; }
+  else if (configTouched || deleted > 0 || newPage || list.length >= 5) { level = 'mid'; label = 'Worth a look'; }
+  const parts = [];
+  if (added) parts.push(added + ' added');
+  if (edited) parts.push(edited + ' edited');
+  if (deleted) parts.push(deleted + ' deleted');
+  const head = label + ': ' + list.length + (list.length === 1 ? ' file' : ' files') + ' changed' + (parts.length ? ' (' + parts.join(', ') + ')' : '');
+  return { level, head, notes };
+}
+
+function showRisk(files) {
+  const { level, head, notes } = describeRisk(files);
+  const headline = document.createElement('p');
+  headline.className = 'risk-head';
+  headline.textContent = head;
+  const kids = [headline];
+  if (notes.length) {
+    const ul = document.createElement('ul');
+    ul.append(...notes.map((n) => { const li = document.createElement('li'); li.textContent = n; return li; }));
+    kids.push(ul);
+  }
+  const hint = document.createElement('p');
+  hint.className = 'risk-hint';
+  hint.textContent = 'This is a hint worked out from the file list, not a guarantee. Look at the preview before you accept.';
+  kids.push(hint);
+  el.risk.className = 'risk ' + level;
+  el.risk.replaceChildren(...kids);
+}
 
 /** Sandbox first, then the address. */
 function loadFrame(frame, url) {
@@ -120,21 +204,34 @@ function loadFrame(frame, url) {
 const hasVisibilityCheck =
   typeof IntersectionObserver === 'function' && typeof IntersectionObserverEntry === 'function' && 'isVisible' in IntersectionObserverEntry.prototype;
 let armed = false; // the buttons have been fully visible for long enough
+let visibleNow = false; // the browser says the buttons are fully visible and uncovered right now (display only)
 let armTimer = null;
 let confirmStarted = false; // no visibility check: the first click was made
 let confirmReady = false; // ...and the short wait after it has passed
 let confirmTimer = null;
 let confirmExpiry = null;
 
+/** What Accept says. Display only: it never decides whether Accept works. A disabled button always says why. */
+function acceptLabel() {
+  if (confirmStarted) return 'Click again to confirm';
+  if (busy || shownId === null) return ACCEPT_LABEL;
+  if (!previewVisible) return 'Accept unavailable: the preview cannot be shown';
+  if (hasVisibilityCheck && !armed) {
+    return visibleNow ? 'Accept available in ' + Math.round(SETTLE_MS / 1000) + 's' : 'Waiting until this page is fully visible...';
+  }
+  return ACCEPT_LABEL;
+}
+
 function syncButtons() {
   el.accept.disabled = busy || !previewVisible || (hasVisibilityCheck && !armed);
   el.reject.disabled = busy; // rejecting is the safe choice: it is never held back
-  el.accept.textContent = confirmStarted ? 'Click again to confirm' : ACCEPT_LABEL;
+  el.accept.textContent = acceptLabel();
 }
 
 function onSight(entries) {
   const entry = entries[entries.length - 1];
   const fullyVisible = entry.isVisible === true && entry.intersectionRatio >= 0.99;
+  visibleNow = fullyVisible;
   if (fullyVisible) {
     if (!armed && !armTimer) {
       armTimer = setTimeout(() => {
@@ -143,6 +240,7 @@ function onSight(entries) {
         syncButtons();
       }, SETTLE_MS);
     }
+    syncButtons();
   } else {
     armed = false;
     if (armTimer) clearTimeout(armTimer);
@@ -197,6 +295,7 @@ function showReview(r) {
     li.textContent = f.status + ': ' + f.path;
     return li;
   }));
+  showRisk(r.files);
   el.diff.textContent = r.diff;
   el.diffNote.textContent = r.truncated ? 'This change is large, so only the first part is shown.' : '';
   el.diffNote.hidden = !r.truncated;

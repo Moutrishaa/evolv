@@ -15,41 +15,48 @@
   </section>
 
   <main id="rf-main">
-    <header>
-      <div>
+    <header id="rf-banner">
+      <div class="banner-text">
+        <p class="eyebrow">Ready for your decision</p>
         <h1 id="rf-title">A change is ready</h1>
         <p id="rf-request"></p>
+        <p id="rf-expires"></p>
       </div>
       <button type="button" id="rf-hide" title="Close this for now. The change keeps waiting.">Decide later</button>
     </header>
     <p id="rf-idle" hidden></p>
-    <p id="rf-expires"></p>
-    <ul id="rf-files"></ul>
+
+    <div id="rf-risk" class="risk"></div>
 
     <div id="compare">
-      <p class="compare-labels"><span>Before: your app now</span><span>After: with this change</span></p>
       <div id="compare-stage">
         <iframe id="frame-live" title="Your app as it is now" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
         <iframe id="frame-new" title="Your app with this change" sandbox="allow-scripts allow-same-origin allow-forms" referrerpolicy="no-referrer"></iframe>
-        <div id="compare-divider"></div>
+        <span class="pill pill-before">Before</span>
+        <span class="pill pill-after">After</span>
+        <div id="compare-divider">
+          <div id="compare-handle" role="slider" tabindex="0" aria-label="Compare before and after" aria-valuemin="0" aria-valuemax="100" aria-valuenow="50"><span class="arrow arrow-left"></span><span class="arrow arrow-right"></span></div>
+        </div>
       </div>
-      <label class="compare-slide">Drag to compare
-        <input type="range" id="compare-range" min="0" max="100" step="1" value="50">
-      </label>
+      <input type="range" id="compare-range" class="sr-only" tabindex="-1" aria-hidden="true" min="0" max="100" step="1" value="50">
     </div>
 
-    <p id="rf-message" role="status" hidden></p>
-    <div id="rf-actions">
-      <button type="button" id="rf-accept" disabled>Accept and put it live</button>
-      <button type="button" id="rf-reject">Reject</button>
-    </div>
     <p class="note">The preview starts with no saved data, so it shows how the app looks and behaves, not your own data.</p>
 
     <details>
-      <summary>The code changes</summary>
+      <summary>Files and code changes</summary>
+      <ul id="rf-files"></ul>
       <p id="rf-diff-note" hidden></p>
       <pre id="rf-diff"></pre>
     </details>
+
+    <div id="rf-actions">
+      <p id="rf-message" role="status" hidden></p>
+      <div class="buttons">
+        <button type="button" id="rf-accept" disabled>Accept and put it live</button>
+        <button type="button" id="rf-reject">Reject</button>
+      </div>
+    </div>
   </main>
 
   <script src="/review-frame.js"></script>

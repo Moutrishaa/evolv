@@ -43,7 +43,7 @@ function start({ review = REVIEW, signedIn = true, visibility = 'supported', anc
     const e = {
       tag, children: [], listeners: {}, hidden: false, disabled: false, textContent: '', value: '50', dataset: {}, title: '', attrs: {}, style: {}, className: '',
       addEventListener(type, fn) { (e.listeners[type] ??= []).push(fn); },
-      async fire(type) { for (const fn of e.listeners[type] ?? []) await fn({}); },
+      async fire(type, ev = {}) { for (const fn of e.listeners[type] ?? []) await fn(ev); },
       click() { return e.fire('click'); },
       append(...c) { e.children.push(...c); },
       replaceChildren(...c) { e.children = c; },
@@ -395,4 +395,160 @@ test('it polls the review every 2 seconds', async () => {
   assert.ok(page.fetches.length >= 1);
   assert.equal(page.intervals.length, 1);
   assert.equal(page.intervals[0].ms, 2000);
+});
+
+// ---------- the review screen as the main moment ----------
+const cssSource = fs.readFileSync(path.join(ROOT, 'console', 'review-frame.css'), 'utf8');
+const riskOf = (page) => page.byId('rf-risk');
+
+test('the risk hint counts the files and says what kind of change it is, from the file list only', async () => {
+  const page = await open();
+  const t = page.text(riskOf(page));
+  assert.match(t, /2 files changed/);
+  assert.match(t, /1 added/);
+  assert.match(t, /1 edited/);
+  assert.match(t, /adds a new page/i);
+  assert.ok(!/server\.js/.test(t), 'server.js is not touched');
+  assert.match(riskOf(page).className, /\brisk\b/);
+});
+
+test('a change to server.js is flagged, because it changes how the app runs', async () => {
+  const review = { ...REVIEW, files: [{ path: 'server.js', status: 'modified' }] };
+  const page = await open({ review });
+  const t = page.text(riskOf(page));
+  assert.match(t, /1 file changed/);
+  assert.match(t, /server\.js/);
+  assert.match(t, /how the app runs/i);
+  assert.match(riskOf(page).className, /\bhigh\b/);
+});
+
+test('a server.js inside a folder is not mistaken for the app entry point', async () => {
+  const review = { ...REVIEW, files: [{ path: 'public/server.js', status: 'modified' }] };
+  const page = await open({ review });
+  assert.ok(!/how the app runs/i.test(page.text(riskOf(page))));
+});
+
+test('deleted files and evolv.json are called out', async () => {
+  const review = { ...REVIEW, files: [{ path: 'public/old.html', status: 'deleted' }, { path: 'evolv.json', status: 'modified' }] };
+  const page = await open({ review });
+  const t = page.text(riskOf(page));
+  assert.match(t, /1 deleted/);
+  assert.match(t, /removes/i);
+  assert.match(t, /evolv\.json/);
+  assert.ok(!/\blow\b/.test(riskOf(page).className));
+});
+
+test('a small style-only change reads as low risk, with no warnings', async () => {
+  const review = { ...REVIEW, files: [{ path: 'public/style.css', status: 'modified' }] };
+  const page = await open({ review });
+  const t = page.text(riskOf(page));
+  assert.match(t, /1 file changed/);
+  assert.ok(!/new page|how the app runs|removes/i.test(t));
+  assert.match(riskOf(page).className, /\blow\b/);
+  assert.match(t, /hint/i, 'it says this is a hint, not a guarantee');
+});
+
+test('the risk hint writes file names as text only', async () => {
+  const review = { ...REVIEW, files: [{ path: 'public/<img src=x onerror=alert(1)>.html', status: 'added' }] };
+  const page = await open({ review });
+  assert.ok(page.text(riskOf(page)).includes('1 file changed'));
+  const code = source.replace(/\/\/.*$/gm, '');
+  assert.ok(!/innerHTML/.test(code));
+});
+
+test('Accept says why it is waiting: not fully visible yet, then "available in 1s", then ready', async () => {
+  const page = await open();
+  const accept = page.byId('rf-accept');
+  assert.match(accept.textContent, /fully visible/i, 'before the browser has reported anything');
+  await page.see({ isVisible: true, ratio: 1 });
+  assert.equal(accept.disabled, true);
+  assert.match(accept.textContent, /available in 1s/i);
+  await page.see({ isVisible: false, ratio: 1 });
+  assert.match(accept.textContent, /fully visible/i, 'covered: it says why, and the wait starts over');
+  await page.see({ isVisible: true, ratio: 1 });
+  await page.elapse();
+  assert.equal(accept.disabled, false);
+  assert.equal(accept.textContent, 'Accept and put it live');
+});
+
+test('the countdown text adds no timers and cannot switch Accept on by itself', async () => {
+  const page = await open();
+  await page.see({ isVisible: true, ratio: 1 });
+  assert.equal(page.pendingTimers().length, 1, 'only the one-second guard timer');
+  assert.equal(page.intervals.length, 1, 'only the poll');
+  assert.equal(page.byId('rf-accept').disabled, true);
+});
+
+test('with no usable preview, Accept says it is unavailable, so a dead button is explained', async () => {
+  const page = await open({ review: { ...REVIEW, previewUrl: 'http://evil.example/' } });
+  await arm(page);
+  assert.equal(page.byId('rf-accept').disabled, true);
+  assert.match(page.byId('rf-accept').textContent, /unavailable/i);
+});
+
+test('without the visibility check the button starts plain, then asks for a confirming click', async () => {
+  const page = await open({ visibility: 'none' });
+  const accept = page.byId('rf-accept');
+  assert.equal(accept.textContent, 'Accept and put it live');
+  await accept.click();
+  assert.match(accept.textContent, /click again to confirm/i);
+});
+
+test('the slider has a labelled handle that can be dragged, and a drag is clamped', async () => {
+  assert.match(html, /id="compare-handle"/);
+  assert.match(html, /Before/);
+  assert.match(html, /After/);
+  const page = await open();
+  const stage = page.byId('compare-stage');
+  stage.getBoundingClientRect = () => ({ left: 0, width: 200 });
+  const handle = page.byId('compare-handle');
+  const after = page.byId('frame-new');
+  await handle.fire('pointermove', { clientX: 150, preventDefault() {} });
+  assert.equal(after.style.clipPath, 'inset(0 0 0 50%)', 'moving without pressing does nothing');
+  await handle.fire('pointerdown', { clientX: 100, pointerId: 1, preventDefault() {} });
+  await handle.fire('pointermove', { clientX: 150, preventDefault() {} });
+  assert.equal(after.style.clipPath, 'inset(0 0 0 75%)');
+  assert.equal(page.byId('compare-range').value, '75');
+  await handle.fire('pointermove', { clientX: -50, preventDefault() {} });
+  assert.equal(after.style.clipPath, 'inset(0 0 0 0%)');
+  await handle.fire('pointermove', { clientX: 900, preventDefault() {} });
+  assert.equal(after.style.clipPath, 'inset(0 0 0 100%)');
+  await handle.fire('pointerup', { pointerId: 1 });
+  await handle.fire('pointermove', { clientX: 100, preventDefault() {} });
+  assert.equal(after.style.clipPath, 'inset(0 0 0 100%)', 'after release it stays put');
+});
+
+test('the Accept and Reject bar is pinned to the bottom, and is still the element the browser watches', () => {
+  assert.match(cssSource, /#rf-actions\s*\{[^}]*position:\s*sticky/);
+  assert.match(cssSource, /#rf-actions\s*\{[^}]*bottom:\s*0/);
+  assert.match(html, /id="rf-actions"[\s\S]*id="rf-accept"[\s\S]*id="rf-reject"/);
+});
+
+test('the screen follows dark mode and reduced motion', () => {
+  assert.match(cssSource, /prefers-color-scheme:\s*dark/);
+  assert.match(cssSource, /prefers-reduced-motion/);
+});
+
+test('the comparison is just the picture: Before and After pills, a white divider and a round handle, no slider bar or caption', () => {
+  assert.match(html, /class="pill pill-before">Before</);
+  assert.match(html, /class="pill pill-after">After</);
+  assert.ok(!/compare-labels|compare-slide|Drag the handle/.test(html), 'no label row and no caption');
+  assert.match(html, /id="compare-range"[^>]*class="sr-only"/, 'the range input is kept but not shown');
+  assert.match(cssSource, /#compare-divider\s*\{[^}]*background:\s*#fff/);
+  assert.match(cssSource, /#compare-handle\s*\{[^}]*border-radius:\s*50%/);
+});
+
+test('the handle works from the keyboard too', async () => {
+  const page = await open();
+  const handle = page.byId('compare-handle');
+  const after = page.byId('frame-new');
+  await handle.fire('keydown', { key: 'ArrowRight', preventDefault() {} });
+  assert.equal(after.style.clipPath, 'inset(0 0 0 55%)');
+  await handle.fire('keydown', { key: 'Home', preventDefault() {} });
+  assert.equal(after.style.clipPath, 'inset(0 0 0 0%)');
+  await handle.fire('keydown', { key: 'End', preventDefault() {} });
+  assert.equal(after.style.clipPath, 'inset(0 0 0 100%)');
+  await handle.fire('keydown', { key: 'a', preventDefault() {} });
+  assert.equal(after.style.clipPath, 'inset(0 0 0 100%)', 'other keys do nothing');
+  assert.equal(handle.attrs['aria-valuenow'], '100');
 });
