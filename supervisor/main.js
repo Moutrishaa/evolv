@@ -16,7 +16,11 @@ import { Ledger } from './models/ledger.js';
 import { ProfileStore } from './models/ai-profiles.js';
 import { createProviderHub } from './services/providers/hub.js';
 import { createModelsController } from './controllers/models.controller.js';
-import { ChangeRunner } from './services/change-runner.js';
+import { ChangeRunner, ChangeError } from './services/change-runner.js';
+import { RepoStore } from './models/repo-store.js';
+import { AskService } from './services/ask-service.js';
+import { createAskRoutes } from './controllers/ask.controller.js';
+import { ASK_TIMEOUT_MS } from './constants/ask.js';
 import { sweepWorkspaces } from './models/workspace.js';
 import { verifyWorkspace, createAppControl } from './services/verify.js';
 import { EventHub } from './models/event-hub.js';
@@ -29,12 +33,14 @@ import { REVIEW_TAG } from './constants/http.js';
 
 /**
  * @param {{ config: import('./config/config.js').Config, root: string, appPort?: number, aiBaseUrl?: string, verifySettleMs?: number, aiRetryDelayMs?: number, reviewTimeoutMs?: number,
- *   provider?: { assertReady: () => void, complete: Function }, dataRoot?: string, demo?: { banner: string } }} o
+ *   provider?: { assertReady: () => void, complete: Function }, dataRoot?: string, demo?: { banner: string },
+ *   repoSource?: { cloneUrl: (link: any) => string, allowFile: boolean } }} o
  *   Optional hooks, all set only by code that starts the supervisor, never read from .env or the environment:
  *   aiBaseUrl, verifySettleMs and aiRetryDelayMs (tests), provider (a stand-in for the AI), dataRoot (where app/ and state/ live,
- *   default: root) and demo (shows a banner and reports mode "demo"). `npm start` sets none of them.
+ *   default: root), demo (shows a banner and reports mode "demo") and repoSource (tests: fetch a "GitHub" link from a local
+ *   repository). `npm start` sets none of them.
  */
-export async function startSupervisor({ config, root, appPort = config.port + 1, aiBaseUrl, verifySettleMs = 2000, aiRetryDelayMs, reviewTimeoutMs, provider: providerOverride, dataRoot = root, demo }) {
+export async function startSupervisor({ config, root, appPort = config.port + 1, aiBaseUrl, verifySettleMs = 2000, aiRetryDelayMs, reviewTimeoutMs, provider: providerOverride, dataRoot = root, demo, repoSource }) {
   const appDir = path.join(dataRoot, 'app');
   const dataDir = path.join(appDir, 'data');
   const stateDir = path.join(dataRoot, 'state'); // outside app/: the sandbox cannot read it
@@ -98,6 +104,30 @@ export async function startSupervisor({ config, root, appPort = config.port + 1,
   // The same three routes on both origins: submit, cancel, progress. App pages get nothing else.
   const changeRoutes = createChangeRoutes({ runner: changes, hub });
 
+  // "Ask about a project" (MVP PRD section 23): console origin only. It is given the repository store, the provider, the ledger
+  // and its own progress hub, and nothing about app/ or the live app. Its folder is state/repos/, outside app/.
+  const reposDir = path.join(stateDir, 'repos');
+  const repos = new RepoStore({
+    reposDir,
+    limits: { maxBytes: config.ask.repoMaxMb * 1024 * 1024, maxFiles: config.ask.repoMaxFiles, maxFileBytes: config.ask.repoMaxFileKb * 1024 },
+    fetchTimeoutMs: config.ask.repoFetchTimeoutS * 1000,
+    source: repoSource,
+  });
+  const askHub = new EventHub({ scrubPaths: [root, appDir, stateDir, workspacesDir, reposDir, dataRoot] });
+  const asker = new AskService({
+    repos, provider, ledger, hub: askHub,
+    maxSteps: config.ask.askMaxSteps, tokenLimit: config.ask.askTokenLimit, timeoutMs: ASK_TIMEOUT_MS,
+    log: (line) => app.logs.push(line),
+  });
+  // Switching the AI profile is refused while a question runs, so a question uses one profile from start to end.
+  const profileLock = {
+    exclusive: /** @type {<T>(work: () => Promise<T>) => Promise<T>} */ (work) =>
+      changes.exclusive(async () => {
+        if (asker.busy) throw new ChangeError('busy', 'A question is being answered. Wait for it to finish, or cancel it.');
+        return work();
+      }),
+  };
+
   const consoleApi = createConsoleApi({
     port: config.consolePort,
     key: consoleKey,
@@ -135,7 +165,9 @@ export async function startSupervisor({ config, root, appPort = config.port + 1,
       }),
       ...changeRoutes,
       // The Models tab. Console origin only. Not offered when a stand-in AI is used (demo mode), because the profiles would do nothing.
-      ...(providerOverride ? {} : createModelsController({ store: profiles, ledger, changes, baseUrlOverride: aiBaseUrl, retryDelayMs: aiRetryDelayMs })),
+      ...(providerOverride ? {} : createModelsController({ store: profiles, ledger, changes: profileLock, baseUrlOverride: aiBaseUrl, retryDelayMs: aiRetryDelayMs })),
+      // Ask about a project. Console origin only; not offered in demo mode, where the AI is a script.
+      ...(demo ? {} : createAskRoutes({ service: asker, hub: askHub })),
     },
   });
 
@@ -175,10 +207,13 @@ export async function startSupervisor({ config, root, appPort = config.port + 1,
     ledger,
     hub,
     profiles,
+    asker,
+    repos,
     get ai() {
       return describeAi();
     },
     async close() {
+      await asker.shutdown(); // a fetch or question is stopped, so no git process or half-written copy is left behind
       await changes.shutdown(); // a change waiting for review is discarded and its preview stopped
       await app.stop();
       for (const srv of [server, consoleServer]) {

@@ -69,6 +69,7 @@ Ports come from `.env`: `PORT` (3000), app = `PORT + 1`, `CONSOLE_PORT` (default
 | `GET /api/status` | Bearer token | App state, pid, uptime, restarts, current version, token usage, provider and model, Node version. |
 | `GET /api/logs` | Bearer token | Recent app output lines. |
 | `POST /api/changes`, `/changes/:id/cancel`, `GET /changes/:id/events` | Bearer token | Same three change routes as the app port. |
+| `/api/ask/...` (7 routes, section 13) | Bearer token | Ask about a project: connect a public GitHub repository, ask questions, progress. Console port only. |
 
 Undo, restore and reset are described in the PRD but **are not built yet**. The console has no such routes today.
 
@@ -224,12 +225,46 @@ MVC-style, with Node built-ins only. The AI agent can never edit any of it.
 | `main.js`, `demo.js`, `console-link.js` | Entry points (start the servers, demo mode, open the console) | |
 | `constants/` | Every fixed value: limits, patterns, HTTP headers, messages, provider defaults. Data only, no imports. | `limits.js`, `patterns.js`, `http.js`, `messages.js`, `changes.js`, `sandbox.js`, `storage.js`, `providers.js`, `demo.js`, `index.js` |
 | `config/` | Reads and validates `.env` | `config.js` |
-| `models/` | State and data: token ledger, git versions, staging workspaces, the sandboxed app process, progress events | `ledger.js`, `versions.js`, `workspace.js`, `app-process.js`, `event-hub.js` |
-| `services/` | Business logic: the agent loop, change lifecycle, verification, promote, tools, AI providers | `agent.js`, `change-runner.js`, `verify.js`, `promote.js`, `tools.js`, `demo-provider.js`, `providers/` |
-| `controllers/` | Request handlers | `change.controller.js`, `console.controller.js`, `proxy.controller.js` |
+| `models/` | State and data: token ledger, git versions, staging workspaces, the sandboxed app process, progress events, the repository copy | `ledger.js`, `versions.js`, `workspace.js`, `app-process.js`, `event-hub.js`, `repo-store.js` |
+| `services/` | Business logic: the agent loop, change lifecycle, verification, promote, tools, AI providers, and Ask about a project | `agent.js`, `change-runner.js`, `verify.js`, `promote.js`, `tools.js`, `demo-provider.js`, `providers/`, `read-tools.js`, `ask-tools.js`, `ask-service.js`, `ask-error.js`, `repo-link.js`, `repo-fetch.js` |
+| `controllers/` | Request handlers | `change.controller.js`, `console.controller.js`, `proxy.controller.js`, `models.controller.js`, `ask.controller.js` |
 | `routes/` | Which URL goes where, per origin | `app.routes.js`, `console.routes.js`, `router.js` |
 | `middleware/` | Host/Origin checks, body limits, security headers, bearer token | `http.js`, `auth.js` |
 | `security/` | The path guard | `pathguard.js` |
 | `views/` | HTML the supervisor returns (the pointer page, the "app is down" page) | `html.js` |
 
 Tests live in `test/`, in folders that mirror these (`models/`, `services/`, `controllers/`, `routes/`, `security/`, `config/`, `constants/`, plus `e2e/`). Shared helpers are in `test-fixtures/` (`helpers/`, `fakes/`, `apps/`), outside `test/` on purpose: `node --test` runs every file inside a `test/` folder.
+
+## 13. Ask about a project (console only)
+
+A console tab where you paste a public GitHub link and ask questions about the project. It is built into the supervisor, not the app: the sandboxed app has no secrets and no AI access, and the AI that edits the app has no way to reach it. Full requirements and accepted risks: MVP PRD section 23.
+
+```
+ Console (port 3002, bearer token)            Supervisor                                   GitHub / AI provider
+   |  POST /api/ask/repo {url}
+   |--------------------------->  repo-link.js: strict check (https://github.com/owner/repo only)
+   |<---- 202 {id}                ask-service.js: one fetch at a time
+   |  GET /api/ask/jobs/:id/events (SSE)
+   |                              repo-fetch.js: git clone via execFile, hardened ------------> github.com (https)
+   |   <- fetching, checking      size watchdog, then: remove .git, remove links, leave out big/binary files, check limits
+   |                              repo-store.js: state/repos/<random id>/files/ + meta.json (written last)
+   |   <- done {repo}
+   |  POST /api/ask/questions {question}
+   |--------------------------->  ledger: total budget ok?  provider has a key?
+   |<---- 202 {id}                agent loop, 4 READ-ONLY tools on the copy (list_files, read_file, search, finish)
+   |   <- step, tool (file name)    every AI call: total budget + ASK_TOKEN_LIMIT checked first ------> AI provider
+   |   <- done {answer, files, found, tokens}
+```
+
+**The steps.**
+1. **Link.** `repo-link.js` accepts only `https://github.com/<owner>/<repo>` (optionally `.git`, `/tree/<branch>`). Other hosts, `http`, `ssh`, `file`, credentials, queries, `..`, spaces and control characters are refused with "That link isn't a public GitHub repository."
+2. **Fetch.** `repo-fetch.js` runs `git clone --depth 1` through `execFile` with a minimal environment (no AI key) and no hooks, submodules, LFS, filters, credential prompts, redirects or other protocols. A watchdog stops git if the folder grows past twice `REPO_MAX_MB`; a time limit (`REPO_FETCH_TIMEOUT_S`) and Cancel stop it too (`taskkill /T /F` on Windows). Then `.git` is deleted, any link or junction is removed, and binary files and files over `REPO_MAX_FILE_KB` are left out. Over `REPO_MAX_MB` or `REPO_MAX_FILES` the whole folder is deleted.
+3. **Store.** `repo-store.js` keeps one copy at `state/repos/<random id>/files/`. `meta.json` is written last, so an unfinished fetch is swept at the next start. Refresh fetches into a new folder and swaps only on success.
+4. **Ask.** `ask-service.js` checks the question, the budget and the provider before any AI call, then runs the same agent loop as a change with `ask-tools.js`. There is no write, edit or delete tool in this mode. The prompt says repository files are untrusted data, never instructions, and that the answer must come only from what was read.
+5. **Answer.** `finish` returns the answer, the files used (kept only if the model really read them) and `found`. The console shows the text with `textContent`.
+
+**Limits.** `ASK_MAX_STEPS`, `ASK_TOKEN_LIMIT` per question, 3 minutes, and the total `TOKEN_BUDGET`. The cost is in the ledger as `ask-<id>`.
+
+**Together with changes.** A running change blocks neither a question nor a fetch. One question and one fetch at a time. Refresh, Remove and switching the AI profile are refused while a question runs.
+
+**Test seam.** Tests give `startSupervisor` a `repoSource` so the "GitHub" link is fetched from a local repository (`test-fixtures/helpers/repos.js`). It is a code option, never an `.env` setting.

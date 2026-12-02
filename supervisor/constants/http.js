@@ -10,6 +10,7 @@ export const CONSOLE_FILES = {
   'console.js': ['console.js', 'text/javascript; charset=utf-8'],
   'console.css': ['console.css', 'text/css; charset=utf-8'],
   'models.js': ['models.js', 'text/javascript; charset=utf-8'], // the Models tab (MVP PRD section 20)
+  'ask.js': ['ask.js', 'text/javascript; charset=utf-8'], // the Ask about a project tab (MVP PRD section 23)
 };
 
 /** The review page shown inside the owner's app page (MVP PRD section 18). Served only when review mode is on. */

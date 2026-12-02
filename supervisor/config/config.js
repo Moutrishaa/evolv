@@ -3,6 +3,7 @@
 // JSON.stringify, console.log, Object.keys or Object.entries.
 import fs from 'node:fs';
 import { normalizeBaseUrl } from '../services/providers/base-url.js';
+import { ASK_DEFAULTS } from '../constants/ask.js';
 
 /**
  * @typedef {Object} Config
@@ -18,6 +19,7 @@ import { normalizeBaseUrl } from '../services/providers/base-url.js';
  * @property {number} previewPort  where a change waiting for review is previewed (loopback)
  * @property {boolean} reviewMode  a verified change waits for the owner's approval before it goes live
  * @property {boolean} autoRepair  a change that fails verification gets one automatic repair attempt
+ * @property {{ repoMaxMb: number, repoMaxFiles: number, repoMaxFileKb: number, repoFetchTimeoutS: number, askMaxSteps: number, askTokenLimit: number }} ask  "Ask about a project" limits (MVP PRD section 23)
  * @property {string} apiKey  non-enumerable
  */
 
@@ -55,7 +57,7 @@ export function loadConfig({ envPath, envText, env = process.env } = {}) {
   if (envText === undefined && envPath && fs.existsSync(envPath)) text = fs.readFileSync(envPath, 'utf8');
   const file = parseEnv(text);
   // Real environment variables win over the file, but only for keys we know.
-  const known = ['AI_PROVIDER', 'AI_API_KEY', 'AI_MODEL', 'TOKEN_BUDGET', 'CHANGE_TOKEN_LIMIT', 'AGENT_MAX_STEPS', 'VERIFY_TIMEOUT_MS', 'PORT', 'CONSOLE_PORT', 'PREVIEW_PORT', 'REVIEW_MODE', 'AUTO_REPAIR', 'AI_BASE_URL'];
+  const known = ['AI_PROVIDER', 'AI_API_KEY', 'AI_MODEL', 'TOKEN_BUDGET', 'CHANGE_TOKEN_LIMIT', 'AGENT_MAX_STEPS', 'VERIFY_TIMEOUT_MS', 'PORT', 'CONSOLE_PORT', 'PREVIEW_PORT', 'REVIEW_MODE', 'AUTO_REPAIR', 'AI_BASE_URL', 'REPO_MAX_MB', 'REPO_MAX_FILES', 'REPO_MAX_FILE_KB', 'REPO_FETCH_TIMEOUT_S', 'ASK_MAX_STEPS', 'ASK_TOKEN_LIMIT'];
   /** @type {Record<string,string>} */
   const src = { ...file };
   for (const k of known) if (env[k] !== undefined) src[k] = /** @type {string} */ (env[k]);
@@ -108,6 +110,14 @@ export function loadConfig({ envPath, envText, env = process.env } = {}) {
     previewPort,
     reviewMode: review === 'on',
     autoRepair: repair === 'on',
+    ask: {
+      repoMaxMb: positiveInt(src, 'REPO_MAX_MB', ASK_DEFAULTS.REPO_MAX_MB),
+      repoMaxFiles: positiveInt(src, 'REPO_MAX_FILES', ASK_DEFAULTS.REPO_MAX_FILES),
+      repoMaxFileKb: positiveInt(src, 'REPO_MAX_FILE_KB', ASK_DEFAULTS.REPO_MAX_FILE_KB),
+      repoFetchTimeoutS: positiveInt(src, 'REPO_FETCH_TIMEOUT_S', ASK_DEFAULTS.REPO_FETCH_TIMEOUT_S),
+      askMaxSteps: positiveInt(src, 'ASK_MAX_STEPS', ASK_DEFAULTS.ASK_MAX_STEPS),
+      askTokenLimit: positiveInt(src, 'ASK_TOKEN_LIMIT', ASK_DEFAULTS.ASK_TOKEN_LIMIT),
+    },
   };
   Object.defineProperty(config, 'apiKey', { value: src.AI_API_KEY || '', enumerable: false });
   return /** @type {Config} */ (config);

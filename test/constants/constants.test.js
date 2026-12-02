@@ -29,7 +29,7 @@ test('security headers, safe methods and console files are unchanged', () => {
   assert.deepEqual([...C.SAFE_METHODS], ['GET', 'HEAD']);
   assert.equal(C.SECURITY_HEADERS['X-Frame-Options'], 'DENY');
   assert.match(C.SECURITY_HEADERS['Content-Security-Policy'], /frame-ancestors 'none'/);
-  assert.deepEqual(Object.keys(C.CONSOLE_FILES), ['', 'index.html', 'console.js', 'console.css', 'models.js']);
+  assert.deepEqual(Object.keys(C.CONSOLE_FILES), ['', 'index.html', 'console.js', 'console.css', 'models.js', 'ask.js']);
 });
 
 test('patterns still accept and refuse the same things', () => {

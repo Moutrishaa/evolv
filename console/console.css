@@ -146,3 +146,24 @@ nav button[hidden] { display: none; }
 .req { color: #a11a1a; font-weight: 700; }
 .opt { color: #666; font-weight: 400; font-size: 0.85rem; }
 .legend { margin: 0; font-size: 0.85rem; color: #555; }
+
+/* Ask about a project (MVP PRD section 23) */
+#ask-note { max-width: 70rem; }
+#ask-connect-form, #ask-question-form { display: grid; gap: 0.6rem; box-sizing: border-box; width: 100%; max-width: 70rem; margin: 0 0 1rem; padding: 0.9rem 1.1rem; border: 1px solid #ccc; border-radius: 0.5rem; background: #fff; }
+#ask-connect-form h2, #ask-question-form h2, #ask-repo h2, #ask-answer-box h2 { margin: 0; font-size: 1.2rem; }
+#ask-connect-form label, #ask-question-form label { display: grid; gap: 0.25rem; font-weight: 600; }
+#ask-url, #ask-question { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid #999; border-radius: 0.3rem; width: 100%; box-sizing: border-box; }
+#tab-ask .form-buttons { display: flex; gap: 0.5rem; }
+#tab-ask button { font: inherit; padding: 0.3rem 0.9rem; border: 1px solid #1f3a6e; border-radius: 0.4rem; background: #fff; color: #1f3a6e; cursor: pointer; }
+#tab-ask button[type="submit"] { background: #1f3a6e; color: #fff; }
+#tab-ask button:disabled { opacity: 0.5; cursor: not-allowed; }
+#ask-repo, #ask-answer-box { box-sizing: border-box; max-width: 70rem; margin: 0 0 1rem; padding: 0.9rem 1.1rem; border: 1px solid #1f3a6e; border-radius: 0.5rem; background: #fff; }
+#ask-repo-details { display: grid; grid-template-columns: max-content 1fr; gap: 0.2rem 1rem; margin: 0.6rem 0; }
+#ask-repo-details dt { font-weight: 600; }
+#ask-repo-details dd { margin: 0; overflow-wrap: anywhere; }
+#ask-repo-limits, #ask-meta { font-size: 0.85rem; color: #555; margin: 0 0 0.6rem; }
+#ask-message.problem, #ask-fetch-progress.problem, #ask-progress.problem { color: #8a1c1c; font-weight: 600; }
+#ask-answer { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.45; margin: 0.5rem 0; }
+#ask-notfound { margin: 0.5rem 0 0; padding: 0.4rem 0.6rem; background: #fff6df; border: 1px solid #d9b45a; border-radius: 0.3rem; }
+#ask-files { margin: 0.2rem 0 0.6rem; padding-left: 1.2rem; }
+#ask-files li { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }

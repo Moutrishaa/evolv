@@ -1,0 +1,121 @@
+// The one repository copy that "Ask about a project" can hold (MVP PRD section 23).
+//   state/repos/<random id>/files/      the text-only copy the question tools read
+//   state/repos/<random id>/meta.json   written LAST, so a folder without a valid meta.json is an unfinished fetch
+// state/ is outside app/, so the sandboxed app cannot read it, and port 3000 only ever proxies to the app.
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fetchRepo } from '../services/repo-fetch.js';
+import { askError } from '../services/ask-error.js';
+import { GIT_HOME_NAME } from '../constants/ask.js';
+
+const removeDir = (/** @type {string} */ dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 8, retryDelay: 100 });
+
+/**
+ * @typedef {{ name: string, owner: string, repo: string, branch: string, commit: string, files: number, bytes: number,
+ *   skipped: { large: number, binary: number, links: number, other: number }, fetchedAt: string }} RepoInfo
+ * @typedef {RepoInfo & { dir: string, requestedBranch: string|null }} StoredRepo
+ */
+
+/** @param {any} m */
+function validMeta(m) {
+  const s = (/** @type {unknown} */ v) => typeof v === 'string' && v.length > 0 && v.length < 300;
+  const n = (/** @type {unknown} */ v) => Number.isInteger(v) && /** @type {number} */ (v) >= 0;
+  return !!m && typeof m === 'object' && s(m.name) && s(m.owner) && s(m.repo) && s(m.branch) && s(m.commit) && n(m.files) && n(m.bytes) && typeof m.fetchedAt === 'string' && !Number.isNaN(Date.parse(m.fetchedAt))
+    && !!m.skipped && typeof m.skipped === 'object' && (m.requestedBranch === null || s(m.requestedBranch));
+}
+
+export class RepoStore {
+  /**
+   * @param {{ reposDir: string, limits: { maxBytes: number, maxFiles: number, maxFileBytes: number }, fetchTimeoutMs: number,
+   *   source?: { cloneUrl: (link: any) => string, allowFile: boolean } }} o
+   *   source: a code-level test seam (a local repository instead of GitHub). It is never read from .env.
+   */
+  constructor({ reposDir, limits, fetchTimeoutMs, source }) {
+    this.reposDir = reposDir;
+    this.limits = limits;
+    this.fetchTimeoutMs = fetchTimeoutMs;
+    this.source = source;
+    /** @type {StoredRepo|null} */
+    this.meta = null;
+    fs.mkdirSync(reposDir, { recursive: true });
+    this.#sweep();
+  }
+
+  /** Start-up: nothing can be fetching yet, so a folder without a valid meta.json is a leftover from a crash. Only the newest copy is kept. */
+  #sweep() {
+    /** @type {StoredRepo[]} */
+    const good = [];
+    for (const name of fs.readdirSync(this.reposDir)) {
+      if (name.startsWith('.')) continue; // the git home folder
+      const dir = path.join(this.reposDir, name);
+      try {
+        const meta = JSON.parse(fs.readFileSync(path.join(dir, 'meta.json'), 'utf8'));
+        if (validMeta(meta) && fs.statSync(path.join(dir, 'files')).isDirectory()) {
+          good.push({ ...meta, dir: name });
+          continue;
+        }
+      } catch {
+        /* unfinished or damaged: removed below */
+      }
+      removeDir(dir);
+    }
+    good.sort((a, b) => Date.parse(b.fetchedAt) - Date.parse(a.fetchedAt));
+    this.meta = good[0] ?? null;
+    for (const extra of good.slice(1)) removeDir(path.join(this.reposDir, extra.dir));
+  }
+
+  /** What the console may see: no folder name, no path. @returns {RepoInfo|null} */
+  current() {
+    if (!this.meta) return null;
+    const { dir: _dir, requestedBranch: _rb, ...info } = this.meta;
+    return { ...info };
+  }
+
+  /** @returns {string|null} absolute path of the copy */
+  filesDir() {
+    return this.meta ? path.join(this.reposDir, this.meta.dir, 'files') : null;
+  }
+
+  /** @param {{ owner: string, repo: string, branch: string|null, url: string, name: string }} link @param {{ signal?: AbortSignal, onPhase?: (p: 'fetching'|'checking') => void }} [o] */
+  async #fetch(link, { signal, onPhase } = {}) {
+    const id = crypto.randomBytes(16).toString('base64url');
+    const destRoot = path.join(this.reposDir, id);
+    const got = await fetchRepo({ link, destRoot, homeDir: path.join(this.reposDir, GIT_HOME_NAME), limits: this.limits, timeoutMs: this.fetchTimeoutMs, signal, onPhase, source: this.source });
+    /** @type {StoredRepo} */
+    const meta = { dir: id, name: link.name, owner: link.owner, repo: link.repo, requestedBranch: link.branch, branch: got.branch, commit: got.commit, files: got.files, bytes: got.bytes, skipped: got.skipped, fetchedAt: new Date().toISOString() };
+    try {
+      const tmp = path.join(destRoot, 'meta.json.tmp');
+      fs.writeFileSync(tmp, JSON.stringify(meta));
+      fs.renameSync(tmp, path.join(destRoot, 'meta.json'));
+    } catch {
+      removeDir(destRoot);
+      throw askError('fetch_failed', 'Evolv could not save the repository copy.');
+    }
+    return meta;
+  }
+
+  /** @param {Parameters<RepoStore['connect']>[0]} link @param {Parameters<RepoStore['connect']>[1]} [o] */
+  async connect(link, o) {
+    if (this.meta) throw askError('conflict', 'A repository is already connected. Remove it first, or use Refresh.');
+    this.meta = await this.#fetch(link, o);
+    return /** @type {RepoInfo} */ (this.current());
+  }
+
+  /** Fetches the same repository again into a NEW folder. Only when that works is the old copy replaced; a failure keeps it. @param {Parameters<RepoStore['connect']>[1]} [o] */
+  async refresh(o) {
+    const old = this.meta;
+    if (!old) throw askError('no_repository', 'No repository is connected.');
+    const link = { owner: old.owner, repo: old.repo, branch: old.requestedBranch, url: `https://github.com/${old.owner}/${old.repo}`, name: old.name };
+    this.meta = await this.#fetch(link, o);
+    removeDir(path.join(this.reposDir, old.dir));
+    return /** @type {RepoInfo} */ (this.current());
+  }
+
+  remove() {
+    const old = this.meta;
+    if (!old) throw askError('no_repository', 'No repository is connected.');
+    this.meta = null;
+    removeDir(path.join(this.reposDir, old.dir));
+  }
+}

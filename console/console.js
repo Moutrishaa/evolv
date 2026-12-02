@@ -16,7 +16,7 @@ function currentKey() {
   if (memoryKey) return memoryKey;
   try { return localStorage.getItem(KEY_STORE); } catch { return null; }
 }
-const tabs = { status: document.getElementById('tab-status'), history: document.getElementById('tab-history'), review: document.getElementById('tab-review'), models: document.getElementById('tab-models'), logs: document.getElementById('tab-logs') };
+const tabs = { status: document.getElementById('tab-status'), history: document.getElementById('tab-history'), review: document.getElementById('tab-review'), models: document.getElementById('tab-models'), ask: document.getElementById('tab-ask'), logs: document.getElementById('tab-logs') };
 const statusList = document.getElementById('status-list');
 const statusError = document.getElementById('status-error');
 const loginHelp = document.getElementById('login-help');

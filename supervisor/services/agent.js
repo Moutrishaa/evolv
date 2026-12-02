@@ -21,7 +21,7 @@ export class AgentError extends Error {
  * Giving the list up front saves the model two exploring calls, and every call re-sends the whole conversation.
  * @param {{ execute: Function }} tools
  */
-function fileList(tools, maxEntries = 60, maxDepth = 3) {
+export function fileList(tools, maxEntries = 60, maxDepth = 3) {
   /** @type {string[]} */
   const lines = [];
   /** @param {string} dir @param {number} depth */
@@ -108,17 +108,21 @@ const fileHint = (input) => {
  *   timeoutMs: number,
  *   signal?: AbortSignal,
  *   repair?: { summary: string, files: { path: string, status: string }[], failure: string, output?: string },
+ *   prompts?: { system: string, firstMessage: string, nudge: string },
  *   onEvent?: (e: { type: 'step', step: number } | { type: 'tool', name: string, file: string|null, modelMs: number, inputTokens: number, outputTokens: number } | { type: 'waiting', seconds: number, reason: string }) => void,
  * }} o
- * @returns {Promise<{ summary: string, steps: number }>}
+ * @returns {Promise<{ summary: string, steps: number, finish: any }>}
+ *   prompts: "Ask about a project" runs the same loop with its own read-only tools and its own wording. Without it nothing changes.
+ *   finish: whatever the finish tool returned (the editing agent only uses its summary).
  */
-export async function runAgent({ provider, tools, request, ledger, changeId, maxSteps, timeoutMs, signal, repair, onEvent = () => {} }) {
-  const system = buildSystemPrompt();
+export async function runAgent({ provider, tools, request, ledger, changeId, maxSteps, timeoutMs, signal, repair, prompts, onEvent = () => {} }) {
+  const system = prompts?.system ?? buildSystemPrompt();
+  const nudge = prompts?.nudge ?? NUDGE;
   const start = Date.now();
   const timeError = () => new AgentError('agent_limit', `The change ran out of time (the limit is ${timeLabel(timeoutMs)}).`);
   const cancelled = () => new AgentError('cancelled', 'The change was cancelled.');
   /** @type {any[]} */
-  const messages = [{ role: 'user', content: repair ? buildRepairMessage(request, repair, fileList(tools)) : `The user's request:\n\n${request}${FILE_LIST_MARKER} (hidden and protected files are not shown):\n${fileList(tools)}` }];
+  const messages = [{ role: 'user', content: prompts ? prompts.firstMessage : repair ? buildRepairMessage(request, repair, fileList(tools)) : `The user's request:\n\n${request}${FILE_LIST_MARKER} (hidden and protected files are not shown):\n${fileList(tools)}` }];
   let formatFailures = 0; // consecutive replies the provider rejected as malformed tool calls
 
   /** Ledger problems become agent errors with the same code and wording. @param {any} err */
@@ -184,12 +188,12 @@ export async function runAgent({ provider, tools, request, ledger, changeId, max
 
     const toolUses = response.content.filter((/** @type {any} */ b) => b.type === 'tool_use');
     if (toolUses.length === 0) {
-      messages.push({ role: 'user', content: NUDGE });
+      messages.push({ role: 'user', content: nudge });
       continue;
     }
 
     const results = [];
-    /** @type {{ summary: string }|null} */
+    /** @type {any} */
     let finished = null;
     let earlierFailed = false; // a finish is only honoured when everything before it in this reply worked
     for (const use of toolUses) {
@@ -206,7 +210,7 @@ export async function runAgent({ provider, tools, request, ledger, changeId, max
       results.push({ type: 'tool_result', tool_use_id: use.id, content: r.content, is_error: !r.ok });
       if (r.finish) finished = r.finish;
     }
-    if (finished) return { summary: finished.summary, steps: step };
+    if (finished) return { summary: finished.summary, steps: step, finish: finished };
     messages.push({ role: 'user', content: results });
   }
   throw new AgentError('agent_limit', `The change used all ${maxSteps} steps without finishing.`);

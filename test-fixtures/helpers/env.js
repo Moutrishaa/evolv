@@ -27,8 +27,9 @@ export const openaiChangeScript = (files, summary = 'Made the requested change.'
  * review: true starts with REVIEW_MODE=on (a verified change waits for approval); the default is off,
  * so the older tests keep their instant promotion. reviewTimeoutMs is a code-level seam, never an env setting.
  * repair: true starts with AUTO_REPAIR=on; the default is off, so the older tests keep their single AI try.
+ * repoSource: a code-level seam for "Ask about a project" tests, so a GitHub link is fetched from a local repository.
  */
-export async function startEnv({ script = [], envText = '', settleMs = 200, tokenBudget, prepare, provider = 'anthropic', review = false, reviewTimeoutMs, repair = false } = {}) {
+export async function startEnv({ script = [], envText = '', settleMs = 200, tokenBudget, prepare, provider = 'anthropic', review = false, reviewTimeoutMs, repair = false, repoSource } = {}) {
   const tmp = makeTempDir('evolv-e2e-');
   fs.cpSync(path.join(ROOT, 'seed'), path.join(tmp.dir, 'seed'), { recursive: true });
   fs.cpSync(path.join(ROOT, 'console'), path.join(tmp.dir, 'console'), { recursive: true });
@@ -43,7 +44,7 @@ export async function startEnv({ script = [], envText = '', settleMs = 200, toke
   if (prepare) await prepare(tmp.dir); // e.g. damage a file before the supervisor starts
   const fake = provider === 'openai' ? await startFakeOpenAI({ apiKey: AI_KEY, basePath: '/v1', script }) : await startFakeProvider({ apiKey: AI_KEY, script });
   // aiBaseUrl and verifySettleMs are code-level test seams, never environment settings.
-  const sup = await startSupervisor({ config, root: tmp.dir, appPort, aiBaseUrl: fake.url, aiRetryDelayMs: 1, verifySettleMs: settleMs, reviewTimeoutMs });
+  const sup = await startSupervisor({ config, root: tmp.dir, appPort, aiBaseUrl: fake.url, aiRetryDelayMs: 1, verifySettleMs: settleMs, reviewTimeoutMs, repoSource });
   const base = `http://127.0.0.1:${port}`;
   const cbase = `http://127.0.0.1:${consolePort}`;
   const auth = { Authorization: `Bearer ${sup.consoleKey}` };
