@@ -18,6 +18,12 @@
     refresh: $('ask-refresh'),
     remove: $('ask-remove'),
     fetchCancel: $('ask-fetch-cancel'),
+    isPrivate: $('ask-private'),
+    token: $('ask-token'),
+    tokenRow: $('ask-token-row'),
+    removeToken: $('ask-remove-token'),
+    refreshTokenRow: $('ask-refresh-token-row'),
+    refreshToken: $('ask-refresh-token'),
     questionForm: $('ask-question-form'),
     question: $('ask-question'),
     send: $('ask-send'),
@@ -78,6 +84,8 @@
     if (key === shown) return;
     shown = key;
     els.repo.hidden = !r;
+    els.removeToken.hidden = !(r && r.private && r.tokenSet); // only when a token is actually saved
+    els.refreshTokenRow.hidden = !(r && r.private && !r.tokenSet); // a private copy whose token was removed needs a new one to refresh
     if (!r) return;
     els.repoName.textContent = r.name;
     els.details.textContent = '';
@@ -89,6 +97,7 @@
       ['Size', fmtSize(r.bytes) + ' of text in ' + plural(r.files, 'file')],
       ['Fetched', new Date(r.fetchedAt).toLocaleString()],
     ];
+    if (r.private) rows.push(['Access', r.tokenSet ? 'Private (a read-only token is saved on this computer)' : 'Private (no token is saved)']);
     if (left > 0) rows.push(['Left out', plural(left, 'file') + ' (too large, not text, or links), which the AI cannot read']);
     for (const [k, v] of rows) {
       const dt = document.createElement('dt');
@@ -111,6 +120,7 @@
     els.url.disabled = els.connect.disabled;
     els.refresh.disabled = !hasRepo || jobRunning || questionRunning;
     els.remove.disabled = !hasRepo || jobRunning || questionRunning;
+    els.removeToken.disabled = jobRunning; // a fetch in progress is using it
     els.fetchCancel.hidden = !jobRunning;
     els.send.disabled = !hasRepo || jobRunning || questionRunning;
     els.cancel.hidden = !questionRunning;
@@ -230,8 +240,16 @@
   els.connectForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     say('');
+    // The token is read once and the box is emptied at once, before anything is sent: it is never kept in the page.
+    const body = { url: els.url.value };
+    const typed = els.token.value.trim();
+    els.token.value = '';
+    if (els.isPrivate.checked) {
+      if (!typed) return say('Paste your fine-grained token, or untick "This is a private repository".', true);
+      body.token = typed;
+    }
     els.connect.disabled = true;
-    const r = await api('POST', '/ask/repo', { url: els.url.value });
+    const r = await api('POST', '/ask/repo', body);
     if (!r.ok) {
       say(problemText(r), true);
       return poll();
@@ -242,7 +260,11 @@
 
   els.refresh.addEventListener('click', async () => {
     say('');
-    const r = await api('POST', '/ask/repo/refresh');
+    const body = {};
+    const typed = els.refreshToken.value.trim();
+    els.refreshToken.value = ''; // emptied at once, like the first token box
+    if (typed && !els.refreshTokenRow.hidden) body.token = typed;
+    const r = await api('POST', '/ask/repo/refresh', body);
     if (!r.ok) say(problemText(r), true);
     await poll();
   });
@@ -255,6 +277,9 @@
     else {
       els.box.hidden = true;
       els.url.value = '';
+      els.token.value = '';
+      els.isPrivate.checked = false;
+      els.tokenRow.hidden = true;
     }
     shown = '';
     await poll();
@@ -271,6 +296,17 @@
       return poll();
     }
     setLine(els.progress, 'Starting...');
+    await poll();
+  });
+
+  els.isPrivate.addEventListener('change', () => { els.tokenRow.hidden = !els.isPrivate.checked; if (!els.isPrivate.checked) els.token.value = ''; });
+
+  els.removeToken.addEventListener('click', async () => {
+    if (!window.confirm('Delete the saved token? The downloaded copy stays, but you will need a new token to refresh it.')) return;
+    say('');
+    const r = await api('DELETE', '/ask/token');
+    if (!r.ok) say(problemText(r), true);
+    shown = '';
     await poll();
   });
 

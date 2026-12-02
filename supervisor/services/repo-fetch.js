@@ -9,6 +9,7 @@ import { promisify } from 'node:util';
 import fs from 'node:fs';
 import path from 'node:path';
 import { askError } from './ask-error.js';
+import { scrubSecrets } from './token-scrub.js';
 import { REPO_MAX_DEPTH } from '../constants/ask.js';
 
 const execFileP = promisify(execFile);
@@ -31,8 +32,14 @@ export function ensureGitHome(homeDir) {
 const PASS_THROUGH = ['PATH', 'Path', 'SYSTEMROOT', 'SystemRoot', 'WINDIR', 'windir', 'COMSPEC', 'ComSpec', 'PATHEXT', 'TEMP', 'TMP', 'TMPDIR', 'LANG', 'LC_ALL',
   'HTTPS_PROXY', 'https_proxy', 'HTTP_PROXY', 'http_proxy', 'NO_PROXY', 'no_proxy', 'ALL_PROXY', 'all_proxy'];
 
-/** @param {string} homeDir @returns {Record<string, string>} */
-export function buildGitEnv(homeDir) {
+/**
+ * @param {string} homeDir
+ * @param {string} [token]  a fine-grained GitHub token for a private repository. It goes into git's ENVIRONMENT only (git reads
+ *   GIT_CONFIG_COUNT/KEY/VALUE as configuration), never onto the command line, into a URL or onto disk. The setting is scoped to
+ *   https://github.com/, so git sends it to no other address, and redirects are off.
+ * @returns {Record<string, string>}
+ */
+export function buildGitEnv(homeDir, token) {
   /** @type {Record<string, string>} */
   const env = {};
   for (const k of PASS_THROUGH) if (process.env[k] !== undefined) env[k] = /** @type {string} */ (process.env[k]);
@@ -46,6 +53,13 @@ export function buildGitEnv(homeDir) {
     GCM_INTERACTIVE: 'never',
     GIT_LFS_SKIP_SMUDGE: '1',
     GIT_OPTIONAL_LOCKS: '0',
+    ...(token
+      ? {
+          GIT_CONFIG_COUNT: '1',
+          GIT_CONFIG_KEY_0: 'http.https://github.com/.extraHeader',
+          GIT_CONFIG_VALUE_0: `Authorization: Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`,
+        }
+      : {}),
   };
 }
 
@@ -181,9 +195,12 @@ async function killTree(child) {
   else child.kill('SIGKILL');
 }
 
-/** What went wrong, in plain words, from git's own text (which is never shown). @param {string} stderr */
-function explain(stderr) {
+/** What went wrong, in plain words, from git's own text (which is never shown). @param {string} stderr @param {boolean} [authed] a token was used */
+function explain(stderr, authed = false) {
   if (/remote branch .* not found|could not find remote branch/i.test(stderr)) return askError('fetch_failed', "That branch doesn't exist in this repository. Check the link, or leave the branch out.");
+  if (authed && /authentication failed|invalid username|could not read username|not found|does not exist|denied|403|404|401/i.test(stderr) && !/could not resolve host|failed to connect/i.test(stderr)) {
+    return askError('fetch_failed', 'GitHub did not accept the token, or it does not have access to this repository. Check that the token is for this repository and that Contents is set to Read-only.');
+  }
   if (/could not resolve host|failed to connect|could not connect|network is unreachable|connection (reset|refused|timed out)|timed out/i.test(stderr)) {
     return askError('fetch_failed', 'Evolv could not reach GitHub. Check your internet connection and try again.');
   }
@@ -196,20 +213,22 @@ function explain(stderr) {
 /**
  * @param {{ link: { url: string, branch: string|null }, destRoot: string, homeDir: string,
  *   limits: { maxBytes: number, maxFiles: number, maxFileBytes: number }, timeoutMs: number, signal?: AbortSignal,
- *   onPhase?: (phase: 'fetching'|'checking') => void, source?: { cloneUrl: (link: any) => string, allowFile: boolean } }} o
+ *   onPhase?: (phase: 'fetching'|'checking') => void, token?: string,
+ *   source?: { cloneUrl: (link: any) => string, allowFile: boolean, git?: { file: string, args: string[] } } }} o
+ *   token: for a private repository. source.git is a test seam (a recording stand-in for git), never set in production.
  *   destRoot: a new folder for this fetch. The copy ends up in <destRoot>/files. On ANY failure destRoot is deleted, partial download included.
  * @returns {Promise<{ commit: string, branch: string, files: number, bytes: number, skipped: { large: number, binary: number, links: number, other: number } }>}
  */
-export async function fetchRepo({ link, destRoot, homeDir, limits, timeoutMs, signal, onPhase = () => {}, source = DEFAULT_SOURCE }) {
+export async function fetchRepo({ link, destRoot, homeDir, limits, timeoutMs, signal, onPhase = () => {}, token, source = DEFAULT_SOURCE }) {
   const filesDir = path.join(destRoot, 'files');
   try {
     if (signal?.aborted) throw askError('cancelled', 'Fetching was cancelled. Nothing was kept.');
     ensureGitHome(homeDir);
     fs.mkdirSync(destRoot, { recursive: true });
     onPhase('fetching');
-    const env = buildGitEnv(homeDir);
+    const env = buildGitEnv(homeDir); // no token: every later git call runs without credentials
     const args = buildCloneArgs({ url: source.cloneUrl(link), dest: filesDir, branch: link.branch, homeDir, allowFile: source.allowFile });
-    await runClone({ args, env, cwd: destRoot, destRoot, limits, timeoutMs, signal });
+    await runClone({ args, env: buildGitEnv(homeDir, token), cwd: destRoot, destRoot, limits, timeoutMs, signal, authed: Boolean(token), git: source.git });
 
     onPhase('checking');
     if (signal?.aborted) throw askError('cancelled', 'Fetching was cancelled. Nothing was kept.');
@@ -223,18 +242,21 @@ export async function fetchRepo({ link, destRoot, homeDir, limits, timeoutMs, si
     return { commit, branch, files, bytes, skipped };
   } catch (err) {
     removeDir(destRoot);
-    if (err && /** @type {any} */ (err).expose === true) throw err;
+    if (err && /** @type {any} */ (err).expose === true) {
+      /** @type {any} */ (err).message = scrubSecrets(/** @type {any} */ (err).message, [token]);
+      throw err;
+    }
     throw askError('fetch_failed', 'Evolv could not fetch that repository. Check the link and try again.');
   }
 }
 
 /** Runs `git clone` with a time limit, a size watchdog and cancel. Resolves when it succeeded; rejects with a plain error. */
-function runClone({ args, env, cwd, destRoot, limits, timeoutMs, signal }) {
+function runClone({ args, env, cwd, destRoot, limits, timeoutMs, signal, authed = false, git }) {
   return new Promise((resolve, reject) => {
     /** @type {null|'timeout'|'cancelled'|'too_large'} */
     let reason = null;
     let finished = false;
-    const child = execFile('git', args, { env, cwd, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, _out, stderr) => {
+    const child = execFile(git?.file ?? 'git', [...(git?.args ?? []), ...args], { env, cwd, windowsHide: true, maxBuffer: 1024 * 1024 }, (err, _out, stderr) => {
       finished = true;
       clearTimeout(timer);
       clearInterval(watch);
@@ -242,7 +264,7 @@ function runClone({ args, env, cwd, destRoot, limits, timeoutMs, signal }) {
       if (reason === 'timeout') return reject(askError('fetch_timeout', `Fetching took too long (the limit is ${Math.round(timeoutMs / 1000)} seconds). Nothing was kept.`));
       if (reason === 'cancelled') return reject(askError('cancelled', 'Fetching was cancelled. Nothing was kept.'));
       if (reason === 'too_large') return reject(askError('too_large', `This repository is too large: Evolv reads up to ${Math.max(1, Math.round(limits.maxBytes / (1024 * 1024)))} MB of text. Nothing was kept.`));
-      if (err) return reject(explain(String(stderr ?? '')));
+      if (err) return reject(explain(String(stderr ?? ''), authed));
       resolve(undefined);
     });
     /** @param {'timeout'|'cancelled'|'too_large'} why */

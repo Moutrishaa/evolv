@@ -55,3 +55,24 @@ export async function makeLocalRepo(files, { links = {}, gitlinks = {}, extraBra
 
 /** The `repoSource` seam: every GitHub link is fetched from this local repository instead, over file://. */
 export const sourceFor = (/** @type {{ url: string }} */ repo) => ({ cloneUrl: () => repo.url, allowFile: true });
+
+const FAKE_GIT = path.join(import.meta.dirname, '..', 'fakes', 'fake-git.js');
+
+/**
+ * The same seam, but git is the recording stand-in (test-fixtures/fakes/fake-git.js). mode: 'pass' runs the real git after
+ * recording its arguments and environment, 'fail-auth' fails like a rejected token. Returns the source and a reader of what was recorded.
+ * @param {{ url: string }} repo @param {string} recordFile @param {'pass'|'fail-auth'|'fail-leak'} [mode]
+ */
+export function recordingSourceFor(repo, recordFile, mode = 'pass') {
+  return {
+    cloneUrl: () => repo.url,
+    allowFile: true,
+    git: { file: process.execPath, args: [FAKE_GIT, recordFile, mode] },
+  };
+}
+
+/** What the recording git was started with, one entry per call: { mode, argv, env }. @param {string} recordFile */
+export function readRecorded(recordFile) {
+  if (!fs.existsSync(recordFile)) return [];
+  return fs.readFileSync(recordFile, 'utf8').split(/\r?\n/).filter(Boolean).map((l) => JSON.parse(l));
+}

@@ -167,3 +167,11 @@ nav button[hidden] { display: none; }
 #ask-notfound { margin: 0.5rem 0 0; padding: 0.4rem 0.6rem; background: #fff6df; border: 1px solid #d9b45a; border-radius: 0.3rem; }
 #ask-files { margin: 0.2rem 0 0.6rem; padding-left: 1.2rem; }
 #ask-files li { font-family: ui-monospace, Consolas, monospace; overflow-wrap: anywhere; }
+
+#ask-connect-form label.check { display: flex; gap: 0.5rem; align-items: center; font-weight: 400; }
+#ask-token-row { display: grid; gap: 0.5rem; }
+#ask-token-row .help, #ask-refresh-token-row .help { margin: 0; font-size: 0.9rem; line-height: 1.4; color: #333; }
+#ask-token-row ol.help { padding-left: 1.3rem; }
+#ask-token, #ask-refresh-token { font: inherit; padding: 0.4rem 0.5rem; border: 1px solid #999; border-radius: 0.3rem; width: 100%; box-sizing: border-box; }
+#ask-refresh-token-row { display: grid; gap: 0.5rem; margin: 0 0 0.6rem; }
+#ask-token-row label, #ask-refresh-token-row label { display: grid; gap: 0.25rem; font-weight: 600; }

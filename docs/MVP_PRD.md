@@ -389,7 +389,7 @@ The "Recovery console" link on the home page no longer lands on a page that says
 
 ## 23. Ask about a project (added after section 22)
 
-A new console tab, **Ask about a project**: the owner pastes a GitHub link, Evolv fetches a read-only copy of the repository, and the owner asks questions about it ("What does this do?", "Where is login handled?", "How do I run it?"). The AI answers using read-only file tools and cites the files it used. This is Phase 1: **public repositories only**. Private repositories (a read-only token) are Phase 2 and are not built.
+A new console tab, **Ask about a project**: the owner pastes a GitHub link, Evolv fetches a read-only copy of the repository, and the owner asks questions about it ("What does this do?", "Where is login handled?", "How do I run it?"). The AI answers using read-only file tools and cites the files it used. Phase 1 covers **public repositories**; section 23.1 adds **private repositories** with a fine-grained, read-only token.
 
 **Why it is a supervisor feature.** The sandboxed app has no secrets, no AI access and cannot read outside its own folder. This feature needs the AI key and a place to keep downloaded files, so it lives in the trusted supervisor. The AI that edits the app cannot add, change or call into it: its tools see only the staging copy of `app/`, and the ask service is given the repository store, the provider, the ledger and a progress hub, and nothing about `app/` or the live app process.
 
@@ -410,7 +410,7 @@ A new console tab, **Ask about a project**: the owner pastes a GitHub link, Evol
 - Limits: `ASK_MAX_STEPS` (20), `ASK_TOKEN_LIMIT` (30,000 per question, checked before every AI call through the same ledger), a 3 minute time limit, and the total `TOKEN_BUDGET`, which is checked before each AI call and before a question is accepted. The cost is recorded in the ledger under `ask-<id>` and shows in "used / budget".
 - Concurrency: a running change blocks neither a question nor a fetch. Only one question runs at a time, and only one fetch. While a question runs, Refresh and Remove are refused (409 `busy`), and so is switching the AI profile (so a question uses one profile from start to end). A question never touches `app/` or the live app process.
 
-**API (console origin only; bearer token and strict Origin, like section 10).** `GET /ask/repo` (what is connected, what is running, the limits), `POST /ask/repo {url}` (202 `{id}`), `POST /ask/repo/refresh` (202 `{id}`), `DELETE /ask/repo`, `POST /ask/questions {question}` (1 to 2,000 characters; 202 `{id}`), `POST /ask/jobs/:id/cancel`, `GET /ask/jobs/:id/events` (SSE). Ids are 128-bit random, like change ids. **None of these routes exist on the app origin** (SEC-12): the app origin's route table is unchanged. Events: `accepted`, `fetching`, `checking`, `step`, `tool` (name and file, never contents), `waiting`, `done` (`{repo}` for a fetch; `{answer, files, found, tokens, steps}` for a question) and `failed` (`{code, message}`). Not offered in demo mode.
+**API (console origin only; bearer token and strict Origin, like section 10).** `GET /ask/repo` (what is connected, what is running, the limits), `POST /ask/repo {url, token?}` (202 `{id}`), `POST /ask/repo/refresh {token?}` (202 `{id}`), `DELETE /ask/repo`, `DELETE /ask/token` (section 23.1), `POST /ask/questions {question}` (1 to 2,000 characters; 202 `{id}`), `POST /ask/jobs/:id/cancel`, `GET /ask/jobs/:id/events` (SSE). Ids are 128-bit random, like change ids. **None of these routes exist on the app origin** (SEC-12): the app origin's route table is unchanged. Events: `accepted`, `fetching`, `checking`, `step`, `tool` (name and file, never contents), `waiting`, `done` (`{repo}` for a fetch; `{answer, files, found, tokens, steps}` for a question) and `failed` (`{code, message}`). Not offered in demo mode.
 
 **New error codes:** `invalid_link` (400), `no_repository` (409), `too_large` (422), `fetch_failed` (502), `fetch_timeout` (504). `busy`, `conflict`, `cancelled`, `agent_limit`, `budget_exhausted` and `provider_error` are used as before.
 
@@ -428,3 +428,36 @@ A new console tab, **Ask about a project**: the owner pastes a GitHub link, Evol
 - *Redirects are refused*, so a repository that GitHub has renamed fails with a plain message until the new link is pasted.
 - *The copy stays on disk until it is removed.* It is third-party text, never run. Antivirus software may still scan it.
 - *The console token holder can use the AI budget through this feature,* exactly as with changes. App pages cannot: they have no route to it.
+
+### 23.1 Private repositories (Phase 2)
+
+The owner can connect a **private** repository by pasting a **fine-grained, read-only GitHub token for that one repository**. Everything after the fetch (the read-only tools, limits, budget, console-only routes) is exactly as in Phase 1.
+
+**The token.** Only a fine-grained token is accepted (`github_pat_` followed by letters, digits and underscores, 20 to 255 of them; spaces and control characters are refused). Classic tokens (`ghp_`, `gho_`, `ghu_`, `ghs_`, `ghr_`) are refused with an explanation, because a classic token with the `repo` scope can write. The console explains how to create one: *Only select repositories* with this one repository, *Contents: Read-only*, nothing else, a short expiry. Evolv cannot check what a token is allowed to do, so it relies on the owner following those steps: a token with more rights would be accepted.
+
+**Where it lives.** `state/repo-token.json`: supervisor side only, outside `app/` (the sandbox cannot read it) and git-ignored. It is **never** in the app, `.env` or `.env.example`, a log, an event, an API answer, the browser after submission, the AI's context, a URL, a command line, `.git/config` or the repository copy. One token only, **bound to the one `owner/repo` it was given for** (names compare case-insensitively): it is never used for another repository. It is plain text, like the AI keys in `state/ai-profiles.json`, but the file is locked to this user. On Windows that is `icacls /inheritance:r /grant:r <user>:F`; elsewhere mode 0600. The temp file is locked **before** the token is written into it, so it is never briefly readable by others; if it cannot be locked, nothing is saved. A replaced token leaves no `.bak`. The token is held in a private field of the store, so it does not appear when the store is printed or serialised. A damaged file is treated as no token and is never trusted.
+
+**How git receives it.** Only through git's **environment**, never its arguments: `GIT_CONFIG_COUNT=1`, `GIT_CONFIG_KEY_0=http.https://github.com/.extraHeader`, `GIT_CONFIG_VALUE_0=Authorization: Basic <base64 of x-access-token:TOKEN>`. The key is scoped to `https://github.com/`, so git sends the header to no other host (checked in a test with git's own URL-matching rules), and redirects stay off. Only the clone gets it: the commit and branch lookups afterwards run without credentials. The environment is otherwise the minimal Phase 1 one, with no AI key. `.git/` is deleted from the copy, so no credential-bearing configuration remains. Never put the token in a URL and never on a command line.
+
+**Scrubbing.** git's own error text is never shown (it can contain the credential); failures are reported in plain words: "GitHub did not accept the token, or it does not have access to this repository. Check that the token is for this repository and that Contents is set to Read-only." On top of that, every message and event a fetch can produce passes through `scrubSecrets`, which blanks the token, its base64 and URL-encoded forms, and anything shaped like a GitHub token.
+
+**Lifecycle.**
+- *Connect:* `POST /ask/repo {url, token}`. The token is validated first (400 `invalid_token`, before anything is fetched), then used for the clone, and **saved only after the fetch worked**. A wrong token stores nothing and leaves nothing behind. If the token cannot be saved safely, the copy is removed too.
+- *Refresh:* uses the saved token. If it was removed, refresh answers 409 `token_missing` before any fetch and asks for a new one; `POST /ask/repo/refresh {token}` accepts it and saves it only after the fetch worked. A failed refresh keeps the old copy and the old token.
+- *Remove token:* `DELETE /ask/token` deletes the file for real (404 if none, 409 `busy` while a fetch is using it). The copy stays and keeps its "private" mark.
+- *Remove repository:* deletes the copy **and the token**. A token with no matching copy (a crash between the two) is deleted at start-up.
+- `GET /ask/repo` shows only two yes/no flags, `private` and `tokenSet`: never the token, its last characters or its length.
+- All of these are console-origin routes (bearer token and strict Origin); none exist on the app origin (SEC-12).
+
+**The console.** A "This is a private repository" box reveals the steps and a password field (`autocomplete="new-password"`, no `name`, so a browser neither fills nor offers to remember it). The token is read once and the box is emptied **before** the request is sent, whether it succeeds or not. It is sent only in the JSON body with the Authorization header, never in a URL, and the page keeps it nowhere (no cookie, no storage). The repository card shows "Private (a read-only token is saved on this computer)" and a **Remove token** button, or a box for a new token when none is saved.
+
+**New error codes:** `invalid_token` (400), `token_missing` (409).
+
+**Accepted risks and known limits (Phase 2).**
+- *The token is plain text on disk,* readable by this Windows user and by anything running as this user, including a process that can read `state/`. The sandboxed app cannot (it can read only its own folder). Encrypting it (for example with Windows DPAPI) was not done: it adds PowerShell and gives little protection against code already running as the same user.
+- *The token is in git's process environment while a fetch runs* (a few seconds), so another process running as the same user could read it from there. It is never on a command line, which any user can list. The window ends when git exits.
+- *Evolv cannot verify the token's permissions.* A token with write access is accepted if it is fine-grained. The owner must create it as the console describes, and should keep the expiry short.
+- *Private files are sent to the AI provider* when the AI reads them to answer a question. The console says so next to the token box.
+- *A private repository's text stays on disk in `state/repos/`* until removed, like a public one.
+- *An organisation's fine-grained tokens may need the organisation to approve them;* until then GitHub answers like a missing repository and Evolv shows the "did not accept the token" message.
+- *Git's error text is hidden,* so the exact reason (expired, wrong repository, missing permission) is not shown; the message lists the usual causes.

@@ -69,7 +69,7 @@ Ports come from `.env`: `PORT` (3000), app = `PORT + 1`, `CONSOLE_PORT` (default
 | `GET /api/status` | Bearer token | App state, pid, uptime, restarts, current version, token usage, provider and model, Node version. |
 | `GET /api/logs` | Bearer token | Recent app output lines. |
 | `POST /api/changes`, `/changes/:id/cancel`, `GET /changes/:id/events` | Bearer token | Same three change routes as the app port. |
-| `/api/ask/...` (7 routes, section 13) | Bearer token | Ask about a project: connect a public GitHub repository, ask questions, progress. Console port only. |
+| `/api/ask/...` (8 routes, sections 13 and 13.1) | Bearer token | Ask about a project: connect a public GitHub repository, ask questions, progress. Console port only. |
 
 Undo, restore and reset are described in the PRD but **are not built yet**. The console has no such routes today.
 
@@ -225,8 +225,8 @@ MVC-style, with Node built-ins only. The AI agent can never edit any of it.
 | `main.js`, `demo.js`, `console-link.js` | Entry points (start the servers, demo mode, open the console) | |
 | `constants/` | Every fixed value: limits, patterns, HTTP headers, messages, provider defaults. Data only, no imports. | `limits.js`, `patterns.js`, `http.js`, `messages.js`, `changes.js`, `sandbox.js`, `storage.js`, `providers.js`, `demo.js`, `index.js` |
 | `config/` | Reads and validates `.env` | `config.js` |
-| `models/` | State and data: token ledger, git versions, staging workspaces, the sandboxed app process, progress events, the repository copy | `ledger.js`, `versions.js`, `workspace.js`, `app-process.js`, `event-hub.js`, `repo-store.js` |
-| `services/` | Business logic: the agent loop, change lifecycle, verification, promote, tools, AI providers, and Ask about a project | `agent.js`, `change-runner.js`, `verify.js`, `promote.js`, `tools.js`, `demo-provider.js`, `providers/`, `read-tools.js`, `ask-tools.js`, `ask-service.js`, `ask-error.js`, `repo-link.js`, `repo-fetch.js` |
+| `models/` | State and data: token ledger, git versions, staging workspaces, the sandboxed app process, progress events, the repository copy | `ledger.js`, `versions.js`, `workspace.js`, `app-process.js`, `event-hub.js`, `repo-store.js`, `repo-token-store.js` |
+| `services/` | Business logic: the agent loop, change lifecycle, verification, promote, tools, AI providers, and Ask about a project | `agent.js`, `change-runner.js`, `verify.js`, `promote.js`, `tools.js`, `demo-provider.js`, `providers/`, `read-tools.js`, `ask-tools.js`, `ask-service.js`, `ask-error.js`, `repo-link.js`, `repo-fetch.js`, `token-scrub.js` |
 | `controllers/` | Request handlers | `change.controller.js`, `console.controller.js`, `proxy.controller.js`, `models.controller.js`, `ask.controller.js` |
 | `routes/` | Which URL goes where, per origin | `app.routes.js`, `console.routes.js`, `router.js` |
 | `middleware/` | Host/Origin checks, body limits, security headers, bearer token | `http.js`, `auth.js` |
@@ -268,3 +268,14 @@ A console tab where you paste a public GitHub link and ask questions about the p
 **Together with changes.** A running change blocks neither a question nor a fetch. One question and one fetch at a time. Refresh, Remove and switching the AI profile are refused while a question runs.
 
 **Test seam.** Tests give `startSupervisor` a `repoSource` so the "GitHub" link is fetched from a local repository (`test-fixtures/helpers/repos.js`). It is a code option, never an `.env` setting.
+
+### 13.1 Private repositories
+
+For a private repository the owner pastes a fine-grained, read-only GitHub token (the console shows the steps). Everything else in section 13 is the same.
+
+1. `token-scrub.js` accepts only `github_pat_...` tokens; classic tokens are refused (they can write).
+2. `repo-fetch.js` hands the token to `git clone` **only in git's environment** (`GIT_CONFIG_COUNT/KEY/VALUE`, scoped to `https://github.com/`). It is never on the command line, in a URL, or in a file, and the later `rev-parse` calls run without it. git's own error text is never shown.
+3. Only after the fetch worked does `repo-token-store.js` save it, in `state/repo-token.json`: bound to that one `owner/repo`, locked to this Windows user with `icacls` before the token is written, and deleted by **Remove token**, by removing the repository, or at start-up if no matching copy exists.
+4. Refresh uses the saved token (or a new one pasted for it). The console only ever learns two yes/no flags, `private` and `tokenSet`.
+
+Where the token must never appear: logs, errors, events, API answers, the browser after submission, the AI's context, process arguments, `.git/config`, the copy. See MVP PRD section 23.1.

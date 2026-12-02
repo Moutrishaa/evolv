@@ -18,6 +18,7 @@ import { createProviderHub } from './services/providers/hub.js';
 import { createModelsController } from './controllers/models.controller.js';
 import { ChangeRunner, ChangeError } from './services/change-runner.js';
 import { RepoStore } from './models/repo-store.js';
+import { RepoTokenStore } from './models/repo-token-store.js';
 import { AskService } from './services/ask-service.js';
 import { createAskRoutes } from './controllers/ask.controller.js';
 import { ASK_TIMEOUT_MS } from './constants/ask.js';
@@ -112,6 +113,7 @@ export async function startSupervisor({ config, root, appPort = config.port + 1,
     limits: { maxBytes: config.ask.repoMaxMb * 1024 * 1024, maxFiles: config.ask.repoMaxFiles, maxFileBytes: config.ask.repoMaxFileKb * 1024 },
     fetchTimeoutMs: config.ask.repoFetchTimeoutS * 1000,
     source: repoSource,
+    tokens: new RepoTokenStore({ file: path.join(stateDir, 'repo-token.json') }), // Phase 2: the token of a private repository, supervisor side only
   });
   const askHub = new EventHub({ scrubPaths: [root, appDir, stateDir, workspacesDir, reposDir, dataRoot] });
   const asker = new AskService({

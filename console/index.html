@@ -138,6 +138,18 @@
       <form id="ask-connect-form" autocomplete="off">
         <h2>1. Connect a project</h2>
         <label><span class="lbl">GitHub link</span> <input id="ask-url" type="text" maxlength="300" placeholder="https://github.com/owner/name" spellcheck="false"></label>
+        <label class="check"><input id="ask-private" type="checkbox"> This is a private repository</label>
+        <div id="ask-token-row" hidden>
+          <p class="help">To read a private repository Evolv needs a <strong>fine-grained</strong> GitHub token that can only read this one project:</p>
+          <ol class="help">
+            <li>On GitHub open <em>Settings, Developer settings, Personal access tokens, Fine-grained tokens</em> and choose <em>Generate new token</em>.</li>
+            <li>Under <em>Repository access</em> choose <em>Only select repositories</em> and pick only this one repository.</li>
+            <li>Under <em>Repository permissions</em> set <em>Contents</em> to <em>Read-only</em>. Leave everything else as it is.</li>
+            <li>Choose a short expiry, generate the token, copy it (it starts with <code>github_pat_</code>) and paste it below.</li>
+          </ol>
+          <p class="help">Evolv keeps the token only on this computer, never shows it again, and uses it only to download this one repository. It is deleted when you remove the repository or press Remove token. The files the AI reads from a private repository are sent to your AI provider.</p>
+          <label><span class="lbl">Token</span> <input id="ask-token" type="password" maxlength="300" autocomplete="new-password" spellcheck="false"></label>
+        </div>
         <div class="form-buttons"><button type="submit" id="ask-connect">Connect</button></div>
       </form>
       <p id="ask-fetch-progress" role="status" hidden></p>
@@ -145,9 +157,14 @@
         <h2 id="ask-repo-name"></h2>
         <dl id="ask-repo-details"></dl>
         <p id="ask-repo-limits"></p>
+        <div id="ask-refresh-token-row" hidden>
+          <p class="help">The token for this private repository was removed. To refresh, paste a new fine-grained, read-only token (Contents: Read-only, only this repository).</p>
+          <label><span class="lbl">New token</span> <input id="ask-refresh-token" type="password" maxlength="300" autocomplete="new-password" spellcheck="false"></label>
+        </div>
         <div class="form-buttons">
           <button type="button" id="ask-refresh">Refresh</button>
           <button type="button" id="ask-remove">Remove</button>
+          <button type="button" id="ask-remove-token" hidden>Remove token</button>
           <button type="button" id="ask-fetch-cancel" hidden>Cancel</button>
         </div>
       </section>

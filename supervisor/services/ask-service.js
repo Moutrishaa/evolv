@@ -6,6 +6,7 @@
 // It is separate from the change runner: a running change blocks neither a question nor a fetch.
 import { parseRepoLink } from './repo-link.js';
 import { askError } from './ask-error.js';
+import { validateToken, scrubSecrets } from './token-scrub.js';
 import { createAskTools } from './ask-tools.js';
 import { runAgent, fileList } from './agent.js';
 import { toChangeError, newChangeId } from './change-runner.js';
@@ -69,8 +70,9 @@ export class AskService {
   /**
    * A fetch job: its id is random and unguessable, its progress goes to the hub, and its end is announced only after it is free.
    * @param {'connect'|'refresh'} kind @param {(signal: AbortSignal, onPhase: (p: 'fetching'|'checking') => void) => Promise<unknown>} work
+   * @param {string|null} [secret]  a token this job uses: scrubbed from anything the job reports
    */
-  #startJob(kind, work) {
+  #startJob(kind, work, secret = null) {
     const id = newChangeId();
     const controller = new AbortController();
     /** @type {NonNullable<AskService['job']>} */
@@ -89,7 +91,7 @@ export class AskService {
       } catch (err) {
         this.job = null;
         const e = /** @type {any} */ (err);
-        this.#publish({ type: 'failed', changeId: id, ...(e?.expose === true ? { code: e.code, message: e.message } : { code: 'internal_error', message: 'Something went wrong while fetching the repository. Nothing was kept.' }) });
+        this.#publish({ type: 'failed', changeId: id, ...(e?.expose === true ? { code: e.code, message: scrubSecrets(e.message, [secret]) } : { code: 'internal_error', message: 'Something went wrong while fetching the repository. Nothing was kept.' }) });
         throw err;
       }
     })();
@@ -102,18 +104,35 @@ export class AskService {
     if (this.job) throw askError('busy', 'The repository is still being fetched. Wait for it to finish, or cancel it.');
   }
 
-  /** @param {unknown} url */
-  connect(url) {
-    const link = parseRepoLink(url); // refuses at once, before anything is fetched
-    this.#assertIdle();
-    if (this.repos.current()) throw askError('conflict', 'A repository is already connected. Remove it first, or use Refresh.');
-    return this.#startJob('connect', (signal, onPhase) => this.repos.connect(link, { signal, onPhase }));
+  /** No token given (undefined, null or empty) means a public repository; anything else must be a fine-grained token. @param {unknown} token @returns {string|null} */
+  #optionalToken(token) {
+    return token === undefined || token === null || token === '' ? null : validateToken(token);
   }
 
-  refresh() {
+  /** @param {unknown} url @param {unknown} [token]  a fine-grained, read-only token, for a private repository */
+  connect(url, token) {
+    const link = parseRepoLink(url); // refuses at once, before anything is fetched
+    const t = this.#optionalToken(token);
     this.#assertIdle();
-    if (!this.repos.current()) throw askError('no_repository', 'No repository is connected. Paste a GitHub link and press Connect.');
-    return this.#startJob('refresh', (signal, onPhase) => this.repos.refresh({ signal, onPhase }));
+    if (this.repos.current()) throw askError('conflict', 'A repository is already connected. Remove it first, or use Refresh.');
+    return this.#startJob('connect', (signal, onPhase) => this.repos.connect(link, { signal, onPhase, token: t ?? undefined }), t);
+  }
+
+  /** @param {unknown} [token]  only when the saved token was removed or no longer works */
+  refresh(token) {
+    const t = this.#optionalToken(token);
+    this.#assertIdle();
+    const info = this.repos.current();
+    if (!info) throw askError('no_repository', 'No repository is connected. Paste a GitHub link and press Connect.');
+    if (info.private && !info.tokenSet && !t) throw askError('token_missing', 'This is a private repository and its token was removed. Paste a new token to refresh.');
+    return this.#startJob('refresh', (signal, onPhase) => this.repos.refresh({ signal, onPhase, token: t ?? undefined }), t);
+  }
+
+  /** Deletes the saved token. The copy stays. */
+  async removeToken() {
+    if (this.job) throw askError('busy', 'The repository is being fetched with that token. Wait for it to finish, or cancel it.');
+    this.repos.removeToken();
+    return { removed: true };
   }
 
   async remove() {

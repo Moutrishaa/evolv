@@ -37,6 +37,8 @@ export const REPO_MAX_DEPTH = 20;
 
 export const ASK_ERROR_STATUS = {
   invalid_link: 400,
+  invalid_token: 400,
+  token_missing: 409,
   invalid_request: 400,
   no_repository: 409,
   conflict: 409,
