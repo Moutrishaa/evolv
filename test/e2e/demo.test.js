@@ -222,7 +222,7 @@ test('anything else: "nothing to apply, your app is unchanged"', async () => {
 });
 
 // ---------- the banner ----------
-test('demo mode shows a loud banner on the console page (before sign-in), the pointer page and Status', async () => {
+test('demo mode shows a loud banner on the console page (before sign-in) and Status, and /_evolv leads there', async () => {
   const env = await demoEnv();
   try {
     const shell = await request(`${env.cbase}/`);
@@ -231,7 +231,7 @@ test('demo mode shows a loud banner on the console page (before sign-in), the po
     assert.match(shell.body, /DEMO MODE/);
     assert.ok(shell.body.includes(DEMO_BANNER));
     assert.match(shell.body, /<title>\[DEMO\] /);
-    assert.match((await request(`${env.base}/_evolv`)).body, /DEMO MODE/);
+    assert.equal((await request(`${env.base}/_evolv`)).headers.location, `${env.cbase}/`, '/_evolv leads to the console, which carries the banner');
     assert.equal((await env.status()).mode, 'demo');
     assert.equal((await request(`${env.cbase}/api/status`)).status, 401, 'demo mode does not loosen the token check');
   } finally {
@@ -244,7 +244,7 @@ test('normal mode has no banner and reports mode "normal"', async () => {
   try {
     const shell = await request(`${env.cbase}/`);
     assert.ok(!/demo-banner|DEMO/.test(shell.body));
-    assert.ok(!/DEMO/.test((await request(`${env.base}/_evolv`)).body));
+    assert.equal((await request(`${env.base}/_evolv`)).status, 302);
     assert.equal((await env.status()).mode, 'normal');
   } finally {
     await env.close();
@@ -268,9 +268,11 @@ test('the banner text is escaped, never trusted as HTML', async () => {
     const appApi = createAppApi({ port, consolePort: port + 1, routes: {}, banner: evil });
     const server2 = http.createServer((req, res) => appApi.handle(req, res));
     await new Promise((r) => server2.listen(port, '127.0.0.1', r));
-    const pointer = (await request(`http://127.0.0.1:${port}/_evolv`)).body;
+    const redirect = await request(`http://127.0.0.1:${port}/_evolv`);
     server2.close();
-    assert.ok(!pointer.includes('<script>alert(1)</script>'));
+    assert.equal(redirect.status, 302);
+    assert.ok(!redirect.body.includes('<script>alert(1)</script>'));
+    assert.ok(!JSON.stringify(redirect.headers).includes('alert(1)'), 'banner text is never put in a header either');
   } finally {
     dir.cleanup();
   }

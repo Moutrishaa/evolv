@@ -151,7 +151,7 @@ export async function startSupervisor({ config, root, appPort = config.port + 1,
   };
 
   // Submit, cancel and progress. Nothing else may ever be added to this table.
-  const appApi = createAppApi({ port: config.port, consolePort: config.consolePort, routes: changeRoutes, banner: demo?.banner, reviewLoader, getFlags });
+  const appApi = createAppApi({ port: config.port, consolePort: config.consolePort, routes: changeRoutes, reviewLoader, getFlags });
 
   const server = http.createServer(createFrontHandler({ appApi, proxy }));
   const consoleServer = http.createServer((req, res) => void consoleApi.handle(req, res));

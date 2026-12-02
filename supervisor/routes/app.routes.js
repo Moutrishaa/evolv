@@ -4,21 +4,21 @@ import { SAFE_METHODS } from '../constants/http.js';
 import { APP_ID_RE } from '../constants/patterns.js';
 import { fail, failFrom, send, sendJson, respond, readJsonBody, hostsFor, originsFor, originAllowed, decodePath, isConsolePath } from '../middleware/http.js';
 import { matchRoute } from './router.js';
-import { consolePointerPage } from '../views/html.js';
 
 /**
- * App origin: a pointer page at /_evolv, and the three routes app pages may use.
- * @param {{ port: number, consolePort: number, routes: import('./router.js').Routes, banner?: string,
+ * App origin: /_evolv sends the browser to the console origin, and the three routes app pages may use.
+ * @param {{ port: number, consolePort: number, routes: import('./router.js').Routes,
  *   reviewLoader?: string, getFlags?: () => Promise<{ pending: boolean, undoable: boolean, redoable: boolean }> }} o
  *   routes are the ONLY routes served under /_evolv/api (submit, cancel, events)
  *   reviewLoader: the supervisor-owned script served at /_evolv/review.js, plus a read-only
  *   GET /_evolv/api/review-pending that answers only { pending, undoable, redoable }, three yes/no flags
  *   (MVP PRD sections 18 and 19). These two are the only additions.
  */
-export function createAppApi({ port, consolePort, routes, banner, reviewLoader, getFlags = async () => ({ pending: false, undoable: false, redoable: false }) }) {
+export function createAppApi({ port, consolePort, routes, reviewLoader, getFlags = async () => ({ pending: false, undoable: false, redoable: false }) }) {
   const hosts = hostsFor(port);
   const origins = originsFor(port);
-  const pointerPage = consolePointerPage({ consolePort, banner });
+  // Where /_evolv leads. Built once from the configured console port only, never from anything in a request.
+  const consoleUrl = `http://127.0.0.1:${consolePort}/`;
 
   return {
     /** @param {import('node:http').IncomingMessage} req @param {import('node:http').ServerResponse} res */
@@ -30,7 +30,8 @@ export function createAppApi({ port, consolePort, routes, banner, reviewLoader, 
         const raw = new URL(req.url ?? '/', 'http://x').pathname;
 
         if ((raw === '/_evolv' || raw === '/_evolv/') && SAFE_METHODS.has(method)) {
-          return send(res, 200, { 'Content-Type': 'text/html; charset=utf-8' }, method === 'HEAD' ? undefined : pointerPage);
+          // No page in between: a temporary redirect (the console port is configurable), never cached.
+          return send(res, 302, { Location: consoleUrl, 'Cache-Control': 'no-store' });
         }
 
         // Review mode: the loader script, and a yes/no flag. Exact spelling, read-only, nothing about the change itself.

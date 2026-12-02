@@ -79,10 +79,10 @@ test('console shell is served on the console port, not on the app port', async (
   assert.equal((await request(`${base}/_evolv/console.js`)).status, 404);
 });
 
-test('/_evolv on the app port is only a pointer to the console', async () => {
+test('/_evolv on the app port goes straight to the console', async () => {
   const res = await request(`${base}/_evolv`);
-  assert.equal(res.status, 200);
-  assert.ok(res.body.includes(cbase + '/'));
+  assert.equal(res.status, 302);
+  assert.equal(res.headers.location, cbase + '/');
 });
 
 test('status needs the token and reports a running app, version 1 and the budget', async () => {

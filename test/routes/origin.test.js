@@ -211,13 +211,57 @@ test('the console UI files are not served on the app port', async () => {
   }
 });
 
-test('/_evolv on the app port is a plain page that links to the console origin', async () => {
+test('/_evolv on the app port sends the browser straight to the console origin, with no page in between', async () => {
   for (const p of ['/_evolv', '/_evolv/']) {
     const res = await request(`${appBase}${p}`);
-    assert.equal(res.status, 200);
-    assert.match(res.headers['content-type'], /html/);
-    assert.ok(res.body.includes(`http://127.0.0.1:${consolePort}/`));
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.location, `http://127.0.0.1:${consolePort}/`);
+    assert.equal(res.headers['cache-control'], 'no-store', 'a temporary redirect: the port may change');
     assert.ok(!res.body.includes(key));
+    assert.ok(!JSON.stringify(res.headers).includes(key));
+    assert.equal(res.headers['access-control-allow-origin'], undefined);
+    assert.match(res.headers['content-security-policy'], /default-src 'self'/, 'the strict headers still apply');
+  }
+  const head = await request(`${appBase}/_evolv`, { method: 'HEAD' });
+  assert.equal(head.status, 302);
+  assert.equal(head.headers.location, `http://127.0.0.1:${consolePort}/`);
+});
+
+test('the redirect target never depends on the request: not on a query string, nor on anything the page sends', async () => {
+  for (const url of ['/_evolv?next=http://evil.example/', '/_evolv/?port=1&to=//evil', '/_evolv#x']) {
+    const res = await request(`${appBase}${url}`, { headers: { Referer: 'http://evil.example/', Origin: 'http://evil.example', 'X-Forwarded-Host': 'evil.example' } });
+    assert.equal(res.status, 302, url);
+    assert.equal(res.headers.location, `http://127.0.0.1:${consolePort}/`, url);
+  }
+});
+
+test('/_evolv only redirects for GET and HEAD, and still checks the Host header', async () => {
+  for (const method of ['POST', 'PUT', 'DELETE']) {
+    const res = await request(`${appBase}/_evolv`, { method, headers: { Origin: appBase } });
+    assert.notEqual(res.status, 302, method);
+    assert.equal(res.headers.location, undefined, method);
+  }
+  const pre = await request(`${appBase}/_evolv`, { method: 'OPTIONS', headers: { Origin: 'http://evil.example' } });
+  assert.equal(pre.status, 403);
+  const rebind = await request(`${appBase}/_evolv`, { headers: { Host: 'evil.example' } });
+  assert.equal(rebind.status, 403, 'a foreign Host is refused, not redirected');
+  assert.equal(rebind.headers.location, undefined);
+});
+
+test('the redirect follows a custom console port, and other /_evolv paths are still not found', async () => {
+  const port = await getFreePort();
+  const api = createAppApi({ port, consolePort: 4567, routes: {} });
+  const server = http.createServer((req, res) => api.handle(req, res));
+  await new Promise((r) => server.listen(port, '127.0.0.1', r));
+  try {
+    const res = await request(`http://127.0.0.1:${port}/_evolv`);
+    assert.equal(res.status, 302);
+    assert.equal(res.headers.location, 'http://127.0.0.1:4567/');
+    for (const p of ['/_evolv/x', '/_evolv/console', '/_evolv/index.html']) {
+      assert.equal((await request(`http://127.0.0.1:${port}${p}`)).status, 404, p);
+    }
+  } finally {
+    server.close();
   }
 });
 

@@ -18,7 +18,7 @@ A user types a request in a chat box. An AI (Claude) edits the app's own source 
 - Staging workspace (git worktree), verifier, version store (git), promote and discard.
 - Live progress over Server-Sent Events, and cancel.
 - Versions: list, diff, undo, restore, factory reset.
-- Console on its own origin (`http://127.0.0.1:3002`): Chat, History, Status, Logs, Danger zone. Port 3000 `/_evolv` is only a pointer page to it.
+- Console on its own origin (`http://127.0.0.1:3002`): Chat, History, Status, Logs, Danger zone. Port 3000 `/_evolv` redirects straight to it (section 22).
 - Token ledger, total budget, per-change cap, "used / budget" display.
 - Two providers: the Anthropic Messages API (default) and, added after B3, any OpenAI-compatible Chat Completions server (OpenAI, Groq, local servers) through `AI_PROVIDER=openai` and `AI_BASE_URL`. See section 16.
 - Persistent `data/` folder that survives code changes.
@@ -47,7 +47,7 @@ A user types a request in a chat box. An AI (Claude) edits the app's own source 
 ```
 Browser (app pages)   -> 127.0.0.1:3000  SUPERVISOR, APP ORIGIN
    /_evolv/api/changes...  -> submit, cancel, read progress ONLY
-   /_evolv                 -> pointer page linking to the console origin
+   /_evolv                 -> 302 redirect to the console origin (section 22)
    everything else         -> proxy -> 127.0.0.1:3001 APP (sandboxed)
 
 Browser (console)     -> 127.0.0.1:3002  SUPERVISOR, CONSOLE ORIGIN
@@ -86,7 +86,7 @@ evolv/
    - `server.js` exists and `evolv.json` is valid (checked before anything is started). Smoke routes must each start with a single `/`, contain no spaces, backslashes or control characters, be at most 200 characters, and number at most 50. A route can never make the verifier call another host.
    - GET /health returns 200 within VERIFY_TIMEOUT_MS. An app that exits right after starting fails at once.
    - GET / returns 200 and HTML.
-   - **Recovery link (addition to the original four checks):** the home page contains a real link (an `<a href>`, not a comment, script or text) to the recovery console at the correct address: `/_evolv`, or exactly `http://127.0.0.1:CONSOLE_PORT/` or `http://localhost:CONSOLE_PORT/`. `/_evolv` is the stable address: the supervisor serves a pointer page there that links to the configured console origin. A change cannot remove or redirect the user's only way back.
+   - **Recovery link (addition to the original four checks):** the home page contains a real link (an `<a href>`, not a comment, script or text) to the recovery console at the correct address: `/_evolv`, or exactly `http://127.0.0.1:CONSOLE_PORT/` or `http://localhost:CONSOLE_PORT/`. `/_evolv` is the stable address: the supervisor redirects it to the configured console origin (section 22). A change cannot remove or redirect the user's only way back.
    - Every route in `app/evolv.json` smoke list returns below 500 (a 404 is fine).
    - The process is still alive, and still answers /health, after a 2 second settle.
    The result is a pass or a failure with a plain-language reason, the per-check results, and the app's own output (colour codes and control characters removed, real paths replaced, capped at about 4,000 characters).
@@ -244,7 +244,7 @@ PREVIEW_PORT=3003
 - **How it is selected.** Only by running the separate `supervisor/demo.js` entry point. It is not a `.env` setting or an environment variable, so it cannot be left on by accident, and `npm start` (`supervisor/main.js`) has no way to enable it. The AI-written app cannot read `supervisor/` or `.env`, cannot start a process, and the agent's path guard cannot see them, so neither can switch it on.
 - **What is real.** The tools, path guard, sandbox, verifier, promotion, rollback, token ledger, SSE and every authentication, Origin and Host check are exactly the production code. Only the model is scripted, and its tool calls pass through the same guard as a real model's.
 - **Isolation.** It uses its own `demo-data/` folder (git-ignored, safe to delete) for the app, state, console key and ledger, so the real `app/` and `state/` are never touched. It never builds the real provider, ignores any key in `.env` or the environment, and makes no network call.
-- **Loud banner.** A red "DEMO MODE" banner appears on the console page (before sign-in), on the `/_evolv` pointer page, in Status (`mode: "demo"`) and in the terminal, plus a `[DEMO]` title prefix. It is deliberately not placed in app pages, which the AI can edit.
+- **Loud banner.** A red "DEMO MODE" banner appears on the console page (before sign-in), in Status (`mode: "demo"`) and in the terminal, plus a `[DEMO]` title prefix. It is deliberately not placed in app pages, which the AI can edit.
 - **Scenarios,** chosen by a word in the request, checked in this order: `rollback`, `crash`, `nolink`, `slow`, `navy`, `page`; anything else gets a "nothing to apply" result. `navy` toggles the colours. `page` adds an About page. `crash` and `nolink` are rejected by the verifier. `rollback` passes verification and then fails on the demo's live `data/`, so it is rolled back. `slow` can be cancelled.
 
 ## 16. OpenAI-compatible provider (added after B3)
@@ -373,3 +373,15 @@ When a change fails verification (section 5, step 4), the agent gets **one** mor
 **Chat widget.** The `repair` event shows "The checks found a problem with the change. Trying to fix it automatically...". Nothing is live meanwhile. An existing `app/` keeps the widget it was seeded with, so it simply shows nothing for this event; the repair still works.
 
 **New progress event:** `repair`. **No new error codes.**
+
+## 22. /_evolv goes straight to the console (added after the Models tab work)
+
+The "Recovery console" link on the home page no longer lands on a page that says "Open the recovery console". This amends section 4, step 4 of section 5 and section 15; everything else stands.
+
+**What happens.** `GET` and `HEAD` on `/_evolv` and `/_evolv/` (app origin, port 3000) answer `302` with `Location: http://127.0.0.1:<CONSOLE_PORT>/` and `Cache-Control: no-store`, and no body. The link in every page, including the AI-written ones and the verifier's recovery-link check, is unchanged: `/_evolv` is still the stable address. Because it is a redirect, it follows `CONSOLE_PORT` if it is changed, and it works for an existing `app/` without editing it.
+
+**Safety.** The target is built once from the configured console port. Nothing in the request (query string, Referer, Origin, forwarded headers) can change it. The Host check, the refusal of CORS preflights and the strict security headers apply as before, so a foreign Host gets 403 and is not redirected. Every other path under `/_evolv` is still 404, and other methods are still not served. The console itself is unchanged: it still needs the bearer token.
+
+**Demo banner.** The pointer page is gone, so the DEMO MODE banner is no longer on port 3000. It is on the console page (before sign-in), in Status and in the terminal, which is where `/_evolv` now leads.
+
+**First visit.** A browser that has never been signed in lands on the console's "Sign in needed" help, which says to run `npm run console`. That is the same instruction the pointer page gave.

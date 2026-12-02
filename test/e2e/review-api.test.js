@@ -295,7 +295,7 @@ test('SEC-15: only the console page may frame anything, and only the live app an
     strict(await request(`${env.cbase}/console.css`), 'console.css');
     strict(await call(env, 'GET', '/status'), 'an API answer');
     strict(await request(`${env.cbase}/api/status`), 'an unauthenticated API answer');
-    strict(await request(`${env.base}/_evolv`), 'the app-origin pointer page');
+    strict(await request(`${env.base}/_evolv`), 'the app-origin console redirect');
     strict(await request(`${env.base}/_evolv/api/nothing`), 'an app-origin API answer');
   } finally {
     await env.close();
